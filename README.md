@@ -1,6 +1,6 @@
 # careround-round-service
 
-Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, DB `careround_round_db`.
+Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, gRPC 9096, DB `careround_round_db`.
 
 - **REST:** `/api/v1/rounds`, `/api/v1/reviews`, `/api/v1/notes`, `/api/v1/emergencies`.
 - **Events (transactional outbox → Kafka, record key = outbox idempotency key):** `PATIENT_EMERGENCY_DECLARED`,
@@ -9,7 +9,19 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   on round creation, charge-nurse checks), care-task-service (pending task ids before a review resolves).
 - Round creation verifies the ward (404 unknown, 503 unreachable). Declaring an emergency never blocks on a lookup:
   if patient-service is down the episode is still created and the event carries `wardId: null`.
-- **Postman:** `postman/` (Emergency flow).
+- **gRPC server (9096, Phase 10c):** `DischargeNoteService.HasCommittedDischargeNote(patient_id, since)` for
+  patient-service's discharge gate (FR-4.1). Answers the newest COMMITTED note with context DISCHARGE for that patient
+  committed at or after `since` (note id and commit time), and whether an emergency episode is active. Notes are
+  created and committed only by DOCTORs, so the author is always a doctor. Plaintext and unauthenticated like the
+  other services' gRPC servers, but bound to `127.0.0.1` by default (`ROUND_GRPC_BIND_ADDRESS`).
+- **Notes** now record `committedAt` on commit (additive in `NoteResponse`). Notes committed before Phase 10c have
+  none; their `createdAt` stands in.
+- **Consumes `PATIENT_DISCHARGED`** (patient-service): every PENDING or SUSPENDED review of the patient in a round
+  that has not completed becomes DISCHARGED, and each such round re-derives COMPLETED (resolved, carried-forward and
+  discharged reviews all count as done). Publishes nothing: no `PATIENT_REVIEW_COMPLETED`, so family is not notified.
+  A redelivery finds nothing open. Failures are retried 1/2/4/8 s, then go to `PATIENT_DISCHARGED-dlt`; an event
+  without a valid `patientPublicId` goes there at once.
+- **Postman:** `postman/` (Emergency flow). The discharge flow is in the gateway's `CareRound-Discharge` collection.
 
 ## Read side (rounds)
 
