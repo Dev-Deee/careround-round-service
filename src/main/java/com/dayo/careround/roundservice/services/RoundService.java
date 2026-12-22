@@ -87,7 +87,9 @@ public class RoundService {
      */
     @Transactional
     public void recheckCompletion(UUID roundId) {
-        Round round = roundRepository.findById(roundId)
+        // Row lock: a discharge and a resolve finishing together re-check one after the other, and the second sees
+        // the first's committed review, so the round cannot be left IN_PROGRESS with every review closed.
+        Round round = roundRepository.findForUpdateById(roundId)
                 .orElseThrow(() -> new RoundNotFoundException("No round with that id"));
 
         if (round.getStatus() == RoundStatus.COMPLETED) return;

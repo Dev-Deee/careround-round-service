@@ -51,6 +51,7 @@ class CloseForDischargeTest {
         r.setWardId(UUID.randomUUID());
         r.setStatus(RoundStatus.IN_PROGRESS);
         when(rounds.findById(id)).thenReturn(Optional.of(r));
+        when(rounds.findForUpdateById(id)).thenReturn(Optional.of(r));
         return r;
     }
 
@@ -71,6 +72,7 @@ class CloseForDischargeTest {
         verify(roundService).recheckCompletion(r1);
         verify(roundService).recheckCompletion(r2);
         verifyNoInteractions(outbox); // no PATIENT_REVIEW_COMPLETED
+        verify(rounds).findForUpdateById(r1); // completion is re-derived under the round's row lock
     }
 
     @Test
