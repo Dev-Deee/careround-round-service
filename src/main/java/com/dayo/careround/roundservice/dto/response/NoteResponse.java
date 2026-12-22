@@ -15,5 +15,6 @@ public record NoteResponse(
         String content,
         NoteStatus status,
         Instant createdAt,
-        boolean isCarriedForward
+        boolean isCarriedForward,
+        Instant committedAt // Phase 10c, additive; null for drafts and for notes committed before 10c
 ) {}

@@ -19,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -79,6 +80,7 @@ public class NoteService {
         requireAuthor(note, callerId);
 
         note.setStatus(NoteStatus.COMMITTED);
+        note.setCommittedAt(Instant.now());
         noteRepository.save(note);
 
         if (reviewId != null) {
@@ -135,7 +137,7 @@ public class NoteService {
         return new NoteResponse(
                 note.getId(), note.getPatientId(), note.getContext(), note.getAuthorId(),
                 note.getRoundId(), note.getContent(), note.getStatus(),
-                note.getCreatedAt(), note.isCarriedForward()
+                note.getCreatedAt(), note.isCarriedForward(), note.getCommittedAt()
         );
     }
 

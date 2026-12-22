@@ -40,6 +40,10 @@ public class Note {
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
+    // Set on commit (Phase 10c). Null for notes committed before then: their createdAt stands in for it.
+    @Column
+    private Instant committedAt;
+
     @Column(nullable = false)
     private boolean isCarriedForward = false;
 
