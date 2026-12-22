@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package careround.round;
+
+option java_package = "com.dayo.careround.roundservice.grpc";
+option java_multiple_files = true;
+
+// Served by round-service (gRPC port 9096) for patient-service's discharge gate (FR-4.1).
+service DischargeNoteService {
+  rpc HasCommittedDischargeNote (DischargeNoteRequest) returns (DischargeNoteResponse);
+}
+
+message DischargeNoteRequest {
+  string patient_id = 1; // the patient's publicId
+  string since = 2;      // ISO-8601 instant the current admission started; empty = no lower bound
+}
+
+message DischargeNoteResponse {
+  bool found = 1;               // a COMMITTED note with context DISCHARGE, committed at or after since
+  string note_id = 2;           // the most recent such note; empty when not found
+  string committed_at = 3;      // ISO-8601; empty when not found
+  bool active_emergency = 4;    // the patient has an unresolved emergency episode (EMERGENCY, not RECOVERY)
+}

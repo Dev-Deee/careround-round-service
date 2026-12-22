@@ -86,6 +86,13 @@
             <artifactId>spring-boot-kafka</artifactId>
         </dependency>
 
+        <!-- gRPC server (Phase 10c): DischargeNoteService for patient-service's discharge gate, port 9096 -->
+        <dependency>
+            <groupId>net.devh</groupId>
+            <artifactId>grpc-server-spring-boot-starter</artifactId>
+            <version>3.1.0.RELEASE</version>
+        </dependency>
+
         <!-- gRPC client (round-service calls patient-service, possibly ward-service) -->
         <dependency>
             <groupId>net.devh</groupId>
