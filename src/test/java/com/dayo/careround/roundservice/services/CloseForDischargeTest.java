@@ -1,0 +1,125 @@
+package com.dayo.careround.roundservice.services;
+
+import com.dayo.careround.roundservice.data.models.Round;
+import com.dayo.careround.roundservice.data.models.RoundPatientReview;
+import com.dayo.careround.roundservice.data.models.enums.RoundPatientReviewState;
+import com.dayo.careround.roundservice.data.models.enums.RoundStatus;
+import com.dayo.careround.roundservice.data.repositories.EmergencyEpisodeRepository;
+import com.dayo.careround.roundservice.data.repositories.OutboxEventRepository;
+import com.dayo.careround.roundservice.data.repositories.RoundPatientReviewRepository;
+import com.dayo.careround.roundservice.data.repositories.RoundRepository;
+import com.dayo.careround.roundservice.grpc.CareTaskQueryClient;
+import com.dayo.careround.roundservice.grpc.PatientVerificationClient;
+import com.dayo.careround.roundservice.grpc.WardVerificationClient;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+class CloseForDischargeTest {
+
+    private final RoundPatientReviewRepository reviews = mock(RoundPatientReviewRepository.class);
+    private final RoundRepository rounds = mock(RoundRepository.class);
+    private final OutboxEventRepository outbox = mock(OutboxEventRepository.class);
+    private final RoundService roundService = spy(new RoundService(rounds, reviews, mock(PatientVerificationClient.class),
+            mock(WardVerificationClient.class)));
+    private final RoundPatientReviewService service = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
+            roundService, rounds, outbox, new ObjectMapper(), mock(CareTaskQueryClient.class));
+    private final UUID patient = UUID.randomUUID();
+
+    private RoundPatientReview review(UUID roundId, UUID patientId, RoundPatientReviewState state) {
+        RoundPatientReview r = new RoundPatientReview();
+        r.setId(UUID.randomUUID());
+        r.setRoundId(roundId);
+        r.setPatientId(patientId);
+        r.setState(state);
+        return r;
+    }
+
+    private Round round(UUID id) {
+        Round r = new Round();
+        r.setId(id);
+        r.setWardId(UUID.randomUUID());
+        r.setStatus(RoundStatus.IN_PROGRESS);
+        when(rounds.findById(id)).thenReturn(Optional.of(r));
+        return r;
+    }
+
+    @Test
+    void pendingAndSuspendedReviewsBecomeDischargedAndPublishNothing() {
+        UUID r1 = UUID.randomUUID(), r2 = UUID.randomUUID();
+        round(r1); round(r2);
+        RoundPatientReview pending = review(r1, patient, RoundPatientReviewState.PENDING);
+        RoundPatientReview suspended = review(r2, patient, RoundPatientReviewState.SUSPENDED);
+        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(pending, suspended));
+        when(reviews.findByRoundId(any())).thenReturn(List.of());
+
+        assertThat(service.closeForDischarge(patient)).isEqualTo(2);
+
+        assertThat(pending.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
+        assertThat(suspended.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
+        verify(reviews).lockOpenInUnfinishedRounds(patient, List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
+        verify(roundService).recheckCompletion(r1);
+        verify(roundService).recheckCompletion(r2);
+        verifyNoInteractions(outbox); // no PATIENT_REVIEW_COMPLETED
+    }
+
+    @Test
+    void aRoundWhoseOtherReviewsAreResolvedCompletesWhenTheLastPatientIsDischarged() {
+        UUID id = UUID.randomUUID();
+        Round round = round(id);
+        RoundPatientReview mine = review(id, patient, RoundPatientReviewState.PENDING);
+        RoundPatientReview other = review(id, UUID.randomUUID(), RoundPatientReviewState.RESOLVED);
+        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(mine));
+        when(reviews.findByRoundId(id)).thenReturn(List.of(mine, other));
+
+        service.closeForDischarge(patient);
+
+        assertThat(round.getStatus()).isEqualTo(RoundStatus.COMPLETED);
+        assertThat(round.getEndedAt()).isNotNull();
+    }
+
+    @Test
+    void aRoundWithAnotherOpenReviewStaysInProgress() {
+        UUID id = UUID.randomUUID();
+        Round round = round(id);
+        RoundPatientReview mine = review(id, patient, RoundPatientReviewState.PENDING);
+        RoundPatientReview other = review(id, UUID.randomUUID(), RoundPatientReviewState.PENDING);
+        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(mine));
+        when(reviews.findByRoundId(id)).thenReturn(List.of(mine, other));
+
+        service.closeForDischarge(patient);
+
+        assertThat(round.getStatus()).isEqualTo(RoundStatus.IN_PROGRESS);
+    }
+
+    @Test
+    void aRedeliveryFindsNothingOpenAndChangesNothing() {
+        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of());
+
+        assertThat(service.closeForDischarge(patient)).isZero();
+
+        verify(reviews, never()).save(any());
+        verify(roundService, never()).recheckCompletion(any());
+    }
+
+    @Test
+    void anEventWithoutAPatientIdIsRejectedForTheDeadLetterTopic() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        assertThatThrownBy(() -> PatientDischargedConsumer.patientIdOf(json.readTree("{}"), "k"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> PatientDischargedConsumer.patientIdOf(json.readTree("{\"patientPublicId\":\"x\"}"), "k"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(PatientDischargedConsumer.patientIdOf(json.readTree("{\"patientPublicId\":\"" + patient + "\"}"), "k"))
+                .isEqualTo(patient);
+    }
+}
