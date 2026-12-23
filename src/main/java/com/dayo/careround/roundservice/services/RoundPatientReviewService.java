@@ -71,8 +71,8 @@ public class RoundPatientReviewService {
         Set<UUID> pending = new HashSet<>(careTaskQueryClient.getPendingTaskIds(patientId));
 
         RoundPatientReview review = lockOrThrow(reviewId);
-        if (review.getState() == RoundPatientReviewState.DISCHARGED) {
-            throw new ReviewNotResolvableException("The patient has been discharged: this review is closed");
+        if (review.getState() != RoundPatientReviewState.PENDING && review.getState() != RoundPatientReviewState.SUSPENDED) {
+            throw new ReviewNotResolvableException("Only an open review can be acknowledged — current state: " + review.getState());
         }
         review.setAcknowledgedTaskIds(pending);
         review.setTasksAcknowledged(true);
