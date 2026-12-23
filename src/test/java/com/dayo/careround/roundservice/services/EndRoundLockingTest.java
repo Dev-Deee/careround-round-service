@@ -31,7 +31,8 @@ class EndRoundLockingTest {
     private final ChargeVerificationClient charge = mock(ChargeVerificationClient.class);
     private final RoundService roundService = mock(RoundService.class);
     private final RoundPatientReviewService reviewService = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
-            roundService, rounds, mock(OutboxEventRepository.class), new ObjectMapper(), mock(CareTaskQueryClient.class));
+            roundService, rounds, mock(OutboxEventRepository.class), new ObjectMapper(), mock(CareTaskQueryClient.class),
+            com.dayo.careround.roundservice.TestPatients.admitted());
     private final RoundLifecycleService lifecycle = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService);
     private final UUID caller = UUID.randomUUID();
 
@@ -110,7 +111,6 @@ class EndRoundLockingTest {
         var order = inOrder(reviews, rounds);
         order.verify(reviews).saveAndFlush(v);
         order.verify(rounds).findForUpdateById(r.getId());
-        order.verify(rounds, atLeast(0)).findById(r.getId());
         assertThat(r.getConductedBy()).isEqualTo(doctor);
         assertThat(r.getStatus()).isEqualTo(RoundStatus.COMPLETED);
     }

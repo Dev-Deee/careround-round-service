@@ -24,7 +24,14 @@ public class PatientDischargedConsumer {
     @KafkaListener(topics = "PATIENT_DISCHARGED", groupId = "round-service-group")
     public void handle(ConsumerRecord<String, String> record) throws JsonProcessingException {
         UUID patientId = patientIdOf(objectMapper.readTree(record.value()), record.key());
-        int closed = reviewService.closeForDischarge(patientId);
+        // Always looks a second time, and again until nothing is open: if the first search waited for a round being
+        // ended, the patient's review was carried into a new round that the search could not see. Each search is its own
+        // transaction, so its locks are taken in id order and none are held while the next one waits.
+        int closed = 0;
+        for (int pass = 1, found = 0; pass <= 2 || found > 0; pass++) {
+            found = reviewService.closeForDischarge(patientId);
+            closed += found;
+        }
         log.info("PATIENT_DISCHARGED {}: {} open review(s) closed", record.key(), closed);
     }
 

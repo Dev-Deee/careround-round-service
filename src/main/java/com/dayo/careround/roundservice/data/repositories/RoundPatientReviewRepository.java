@@ -42,13 +42,12 @@ public interface RoundPatientReviewRepository extends JpaRepository<RoundPatient
     List<RoundPatientReview> lockByPatientIdAndState(@Param("patientId") UUID patientId,
                                                      @Param("state") RoundPatientReviewState state);
 
-    // Open reviews (PENDING or SUSPENDED) of the patient in rounds that have not completed, locked in id order.
+    // Open reviews (PENDING or SUSPENDED) of the patient, locked in id order. Also in a round that was ended with the
+    // review still PENDING: it could otherwise be resolved after the discharge.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             select r from RoundPatientReview r where r.patientId = :patientId and r.state in :states
-            and exists (select 1 from Round o where o.id = r.roundId
-                        and o.status <> com.dayo.careround.roundservice.data.models.enums.RoundStatus.COMPLETED)
             order by r.id""")
-    List<RoundPatientReview> lockOpenInUnfinishedRounds(@Param("patientId") UUID patientId,
+    List<RoundPatientReview> lockOpenByPatientId(@Param("patientId") UUID patientId,
                                                         @Param("states") Collection<RoundPatientReviewState> states);
 }

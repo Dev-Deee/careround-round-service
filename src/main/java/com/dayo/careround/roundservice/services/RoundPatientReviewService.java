@@ -17,6 +17,8 @@ import com.dayo.careround.roundservice.exception.ReviewNotFoundException;
 import com.dayo.careround.roundservice.exception.ReviewNotResolvableException;
 import com.dayo.careround.roundservice.exception.RoundNotFoundException;
 import com.dayo.careround.roundservice.grpc.CareTaskQueryClient;
+import com.dayo.careround.roundservice.grpc.PatientVerificationClient;
+import io.grpc.StatusRuntimeException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.transaction.Transactional;
 import com.dayo.careround.roundservice.data.models.Note;
@@ -46,6 +48,7 @@ public class RoundPatientReviewService {
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
     private final CareTaskQueryClient careTaskQueryClient;
+    private final PatientVerificationClient patientVerificationClient;
     public List<RoundPatientReviewResponse> getByRoundPublicId(UUID roundPublicId) {
         Round round = roundRepository.findByPublicId(roundPublicId)
                 .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
@@ -115,6 +118,7 @@ public class RoundPatientReviewService {
     public RoundPatientReviewResponse resolve(UUID reviewId, UUID doctorId, ResolveReviewRequest request) {
         UUID patientId = reviewRepository.findPatientIdById(reviewId)
                 .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
+        requireNotDischarged(patientId);
         Set<UUID> unacknowledged = new HashSet<>(careTaskQueryClient.getPendingTaskIds(patientId));
 
         RoundPatientReview review = lockOrThrow(reviewId);
@@ -179,31 +183,21 @@ public class RoundPatientReviewService {
     }
 
     /**
-     * Called for PATIENT_DISCHARGED: every open review of the patient (PENDING or SUSPENDED, in any round that has not
-     * completed) becomes DISCHARGED, and each affected round re-derives COMPLETED. Publishes nothing: a discharge is not
+     * Called for PATIENT_DISCHARGED: every open review of the patient (PENDING or SUSPENDED, in any round, also one
+     * already ended) becomes DISCHARGED, and each affected round re-derives COMPLETED. Publishes nothing: a discharge is not
      * a review completion and must not notify family. Returns how many reviews it closed; a redelivery closes none.
      */
     @Transactional
     public int closeForDischarge(UUID patientId) {
-        Set<UUID> rounds = new java.util.TreeSet<>();
-        int closed = closeOpenReviews(patientId, rounds);
-        // Looks again until nothing is open: if the first search waited for a round being ended, the patient's review
-        // was carried into a new round that the first search could not see.
-        for (int more = closeOpenReviews(patientId, rounds); more > 0; more = closeOpenReviews(patientId, rounds)) {
-            closed += more;
-        }
-        rounds.forEach(roundService::recheckCompletion);
-        return closed;
-    }
-
-    private int closeOpenReviews(UUID patientId, Set<UUID> rounds) {
-        List<RoundPatientReview> open = reviewRepository.lockOpenInUnfinishedRounds(patientId,
+        List<RoundPatientReview> open = reviewRepository.lockOpenByPatientId(patientId,
                 List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
+        Set<UUID> rounds = new java.util.TreeSet<>();
         for (RoundPatientReview review : open) {
             review.setState(RoundPatientReviewState.DISCHARGED);
             reviewRepository.saveAndFlush(review);
             rounds.add(review.getRoundId());
         }
+        rounds.forEach(roundService::recheckCompletion);
         return open.size();
     }
 
@@ -229,6 +223,19 @@ public class RoundPatientReviewService {
         freshReview.setPatientId(review.getPatientId());
         freshReview.setState(RoundPatientReviewState.PENDING);
         reviewRepository.save(freshReview);
+    }
+
+    // The discharge event takes a few seconds to close the review; until then patient-service already knows. If it does
+    // not answer, the resolve goes ahead: the event still closes whatever is open.
+    private void requireNotDischarged(UUID patientId) {
+        try {
+            if (PatientVerificationClient.isDischarged(patientVerificationClient.lookup(patientId))) {
+                throw new ReviewNotResolvableException("The patient has been discharged: this review can no longer be resolved");
+            }
+        } catch (StatusRuntimeException e) {
+            log.warn("Review for patient {} resolved WITHOUT the discharge check: patient-service did not answer ({})",
+                    patientId, e.getStatus().getCode());
+        }
     }
 
     private RoundPatientReview lockOrThrow(UUID reviewId) {

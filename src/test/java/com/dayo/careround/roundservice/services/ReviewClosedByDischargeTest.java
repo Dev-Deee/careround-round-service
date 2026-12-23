@@ -16,6 +16,9 @@ import com.dayo.careround.roundservice.dto.request.ResolveReviewRequest;
 import com.dayo.careround.roundservice.exception.NoteReviewMismatchException;
 import com.dayo.careround.roundservice.exception.ReviewNotResolvableException;
 import com.dayo.careround.roundservice.grpc.CareTaskQueryClient;
+import com.dayo.careround.roundservice.grpc.PatientVerificationClient;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -36,8 +39,9 @@ class ReviewClosedByDischargeTest {
     private final CareTaskQueryClient careTasks = mock(CareTaskQueryClient.class);
     private final RoundService roundService = mock(RoundService.class);
     private final NoteRepository notes = mock(NoteRepository.class);
+    private final PatientVerificationClient patients = mock(PatientVerificationClient.class);
     private final RoundPatientReviewService service = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
-            roundService, mock(RoundRepository.class), outbox, new ObjectMapper(), careTasks);
+            roundService, mock(RoundRepository.class), outbox, new ObjectMapper(), careTasks, patients);
     private final NoteService noteService = new NoteService(notes, mock(NoteAddendumRepository.class), service, mock(RoundRepository.class),
             TestPatients.admitted(), mock(EmergencyEpisodeRepository.class));
 
@@ -47,6 +51,7 @@ class ReviewClosedByDischargeTest {
         r.setRoundId(UUID.randomUUID());
         r.setPatientId(UUID.randomUUID());
         r.setState(state);
+        when(patients.lookup(r.getPatientId())).thenReturn(TestPatients.reply("ADMITTED", UUID.randomUUID()));
         when(reviews.findPatientIdById(r.getId())).thenReturn(Optional.of(r.getPatientId()));
         when(reviews.findForUpdateById(r.getId())).thenReturn(Optional.of(r));
         return r;
@@ -166,5 +171,32 @@ class ReviewClosedByDischargeTest {
         verify(reviews).lockByPatientIdAndState(patient, RoundPatientReviewState.PENDING);
         verify(reviews).lockByPatientIdAndState(patient, RoundPatientReviewState.SUSPENDED);
         verifyNoMoreInteractions(reviews);
+    }
+
+    @Test
+    void resolvingIsRefusedAsSoonAsPatientServiceSaysDischargedEvenIfTheReviewIsStillOpen() {
+        RoundPatientReview r = review(RoundPatientReviewState.PENDING);
+        r.setTasksAcknowledged(true);
+        r.setClinicalNoteId(UUID.randomUUID());
+        when(patients.lookup(r.getPatientId())).thenReturn(TestPatients.reply("DISCHARGED", null));
+
+        assertThatThrownBy(() -> service.resolve(r.getId(), UUID.randomUUID(), new ResolveReviewRequest("Stable")))
+                .isInstanceOf(ReviewNotResolvableException.class);
+
+        assertThat(r.getState()).isEqualTo(RoundPatientReviewState.PENDING);
+        verify(reviews, never()).findForUpdateById(any());
+        verifyNoInteractions(outbox);
+    }
+
+    @Test
+    void resolvingGoesAheadWhenPatientServiceIsDown() {
+        RoundPatientReview r = review(RoundPatientReviewState.PENDING);
+        r.setTasksAcknowledged(true);
+        r.setClinicalNoteId(UUID.randomUUID());
+        when(patients.lookup(r.getPatientId())).thenThrow(new StatusRuntimeException(Status.UNAVAILABLE));
+
+        service.resolve(r.getId(), UUID.randomUUID(), new ResolveReviewRequest("Stable"));
+
+        assertThat(r.getState()).isEqualTo(RoundPatientReviewState.RESOLVED);
     }
 }
