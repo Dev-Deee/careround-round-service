@@ -118,7 +118,8 @@ public class EmergencyEpisodeService {
             event.setNextRetryAt(Instant.now());
             outboxEventRepository.save(event);
         } catch (Exception e) {
-            log.error("Failed to build PATIENT_EMERGENCY_DECLARED outbox event: {}", e.getMessage(), e);
+            // Not swallowed: the declaration rolls back, so nobody believes the ward was told.
+            throw new IllegalStateException("The emergency could not be announced", e);
         }
     }
 

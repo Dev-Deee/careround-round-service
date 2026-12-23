@@ -238,4 +238,32 @@ class OutboxDeliveryTest {
         when(rows.findDueOfType(any(), any(), any(), any())).thenThrow(new IllegalStateException("database away"));
         emergencies.poll(); // does not throw
     }
+
+    @Test
+    void oneEmergencyThatKeepsFailingDoesNotHoldUpTheNext() {
+        OutboxEvent odd = row("odd"), next = row("next");
+        declared(odd, next);
+        when(kafka.send(any(), eq("odd"), any())).thenAnswer(i -> failed(new TimeoutException("only this one")));
+        when(kafka.send(any(), eq("next"), any())).thenReturn(ok());
+        when(kafka.send("health-check", "ping")).thenReturn(ok());
+        emergencies.poll();
+        assertThat(next.getStatus()).isEqualTo(OutboxStatus.SENT);
+        assertThat(odd.getStatus()).isEqualTo(OutboxStatus.PENDING);
+    }
+
+    @Test
+    void theThreadStartsAndSurvivesEvenAnError() throws Exception {
+        OutboxEvent e = row("e");
+        of(e, EmergencyEventPublisher.TOPIC);
+        when(rows.findDueOfType(any(), any(), any(), any())).thenThrow(new NoClassDefFoundError("x")).thenReturn(List.of(e));
+        when(kafka.send(EmergencyEventPublisher.TOPIC, "e", "{}")).thenReturn(ok());
+        assertThat(EmergencyEventPublisher.class.getDeclaredMethod("start").isAnnotationPresent(jakarta.annotation.PostConstruct.class)).isTrue();
+        emergencies.start();
+        try {
+            verify(rows, timeout(5000).atLeastOnce()).save(e);
+            assertThat(e.getStatus()).isEqualTo(OutboxStatus.SENT);
+        } finally {
+            emergencies.stop();
+        }
+    }
 }

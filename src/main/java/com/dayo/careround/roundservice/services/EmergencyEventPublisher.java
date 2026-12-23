@@ -27,6 +27,7 @@ public class EmergencyEventPublisher {
     public static final String TOPIC = "PATIENT_EMERGENCY_DECLARED";
     private static final int BATCH_SIZE = 100;
     private static final long REJECTED_RETRY_SECONDS = 60;
+    private static final long ODD_RETRY_SECONDS = 5;
 
     private final OutboxEventRepository outboxEventRepository;
     private final KafkaEventSender kafkaEventSender;
@@ -51,14 +52,19 @@ public class EmergencyEventPublisher {
     void poll() {
         try {
             sendDue();
-        } catch (Exception e) { // an exception that escapes would end the schedule for good
+        } catch (Throwable e) { // anything that escapes, also an Error, would end the schedule for good without a word
             log.error("Declared emergencies could not be sent, trying again: {}", e.toString());
         }
     }
 
     private void sendDue() {
         for (OutboxEvent event : outboxEventRepository.findDueOfType(OutboxStatus.PENDING, Instant.now(), TOPIC, PageRequest.of(0, BATCH_SIZE))) {
-            KafkaEventSender.Result result = kafkaEventSender.send(TOPIC, event.getIdempotencyKey(), event.getPayload());
+            KafkaEventSender.Result result = send(event);
+            boolean kafkaDown = false;
+            if (result == KafkaEventSender.Result.UNAVAILABLE) {
+                kafkaDown = !kafkaEventSender.pingHealthCheck();
+                if (!kafkaDown) result = send(event); // Kafka may have come back just now
+            }
             if (result == KafkaEventSender.Result.SENT) {
                 retryPolicy.recordSuccess(event);
             } else {
@@ -68,8 +74,16 @@ public class EmergencyEventPublisher {
                 event.setNextRetryAt(Instant.now().plusSeconds(REJECTED_RETRY_SECONDS));
                 log.error("Kafka refused declared emergency {}: the ward is NOT alerted. Trying again in {} s", event.getIdempotencyKey(), REJECTED_RETRY_SECONDS);
             }
+            if (result == KafkaEventSender.Result.UNAVAILABLE && !kafkaDown) { // only this one fails: the next emergency goes first
+                event.setNextRetryAt(Instant.now().plusSeconds(ODD_RETRY_SECONDS));
+                log.error("Declared emergency {} fails while Kafka answers: the ward is NOT alerted yet", event.getIdempotencyKey());
+            }
             outboxEventRepository.save(event);
-            if (result == KafkaEventSender.Result.UNAVAILABLE) return; // same topic, same answer: from the first one again in a second
+            if (kafkaDown) return; // the rest would only wait for the same broker; from the first one again in a second
         }
+    }
+
+    private KafkaEventSender.Result send(OutboxEvent event) {
+        return kafkaEventSender.send(TOPIC, event.getIdempotencyKey(), event.getPayload());
     }
 }
