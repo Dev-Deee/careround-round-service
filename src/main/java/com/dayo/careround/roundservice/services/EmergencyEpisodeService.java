@@ -82,6 +82,7 @@ public class EmergencyEpisodeService {
             return toResponse(episode); // already resolved — idempotent no-op, not an error
         }
 
+        reviewService.lockOpenReviews(episode.getPatientId());
         episode.setResolvedAt(Instant.now());
         episode.setResolvedBy(resolvedBy);
         // Flushed before the reviews are read: a round starting right now either waits for this or is waited for.

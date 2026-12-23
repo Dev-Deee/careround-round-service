@@ -153,7 +153,9 @@ public class RoundPatientReviewService {
                     "Only a PENDING review can be resolved — current state: " + review.getState());
         }
         requireStarted(review);
-        if (!review.isTasksAcknowledged()) {
+        // Nothing acknowledged at all. Acknowledged one by one, the flag may still be false although the rest were completed
+        // since: then only the check below counts.
+        if (!review.isTasksAcknowledged() && review.getAcknowledgedTaskIds().isEmpty()) {
             throw new ReviewNotResolvableException("Tasks must be acknowledged before resolving");
         }
         unacknowledged.removeAll(review.getAcknowledgedTaskIds());
@@ -211,6 +213,12 @@ public class RoundPatientReviewService {
             r.setState(RoundPatientReviewState.SUSPENDED);
             reviewRepository.save(r);
         });
+    }
+
+    // Before the episode is written, so that everyone locks reviews first and the episode after them.
+    @Transactional
+    public void lockOpenReviews(UUID patientId) {
+        reviewRepository.lockOpenByPatientId(patientId, List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
     }
 
     /**
@@ -288,10 +296,10 @@ public class RoundPatientReviewService {
         }
     }
 
-    // The reviews of a SCHEDULED round exist already, but the work on them begins with the round. Reads the status only:
-    // the round entity must not be loaded before it is locked.
+    // The reviews of a SCHEDULED round exist already, but the work on them begins with the round, and never
+    // does if the round is cancelled first.
     private void requireStarted(RoundPatientReview review) {
-        if (roundRepository.findStatusById(review.getRoundId()).filter(s -> s == RoundStatus.SCHEDULED).isPresent()) {
+        if (roundRepository.neverStarted(review.getRoundId())) {
             throw new ReviewNotResolvableException("This round has not started yet");
         }
     }

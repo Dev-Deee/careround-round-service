@@ -41,6 +41,7 @@ public class RoundService {
 
     public static final int DEFAULT_SIZE = 20;
     public static final int MAX_SIZE = 100;
+    private static final java.time.Duration MAX_AHEAD = java.time.Duration.ofDays(366);
 
     private final RoundRepository roundRepository;
     private final RoundPatientReviewRepository reviewRepository;
@@ -49,6 +50,9 @@ public class RoundService {
 
     @Transactional
     public RoundResponse create(CreateRoundRequest request, UUID callerId, String callerRole) {
+        if (request.scheduledFor() != null && request.scheduledFor().isAfter(Instant.now().plus(MAX_AHEAD))) {
+            throw new BadRequestException("scheduledFor: at most a year ahead");
+        }
         if (!wardVerificationClient.wardExists(request.wardId())) {
             throw new WardNotFoundException("No ward with that id");
         }

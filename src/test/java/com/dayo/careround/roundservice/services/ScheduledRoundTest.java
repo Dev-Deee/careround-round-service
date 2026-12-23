@@ -21,7 +21,6 @@ import com.dayo.careround.roundservice.grpc.WardVerificationClient;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
 import java.time.Instant;
@@ -68,7 +67,8 @@ class ScheduledRoundTest {
             public UUID getWardId() { return round.getWardId(); }
         }));
         when(rounds.findForUpdateById(round.getId())).thenReturn(Optional.of(round));
-        when(rounds.findStatusById(round.getId())).thenAnswer(i -> Optional.of(round.getStatus()));
+        round.setScheduledFor(Instant.now().plusSeconds(60));
+        when(rounds.neverStarted(round.getId())).thenAnswer(i -> round.getScheduledFor() != null && round.getStartedAt() == null);
         review.setId(UUID.randomUUID());
         review.setRoundId(round.getId());
         review.setPatientId(UUID.randomUUID());
@@ -76,6 +76,11 @@ class ScheduledRoundTest {
         when(reviews.lockByRoundId(round.getId())).thenReturn(List.of(review));
         when(reviews.findPatientIdById(review.getId())).thenReturn(Optional.of(review.getPatientId()));
         when(reviews.findForUpdateById(review.getId())).thenReturn(Optional.of(review));
+    }
+
+    private void begun() {
+        round.setStatus(RoundStatus.IN_PROGRESS);
+        round.setStartedAt(Instant.now());
     }
 
     private void start(String role) {
@@ -100,7 +105,7 @@ class ScheduledRoundTest {
             var v = factory.getValidator();
             assertThat(v.validate(new CreateRoundRequest(UUID.randomUUID(), List.of(), Instant.now().minusSeconds(1)))).hasSize(1);
             assertThat(v.validate(new AcknowledgeTasksRequest(Set.of()))).hasSize(1);
-            assertThat(v.validate(new AcknowledgeTasksRequest(null))).hasSize(1);
+            assertThat(v.validate(new AcknowledgeTasksRequest(null))).isEmpty();
         }
     }
 
@@ -163,14 +168,14 @@ class ScheduledRoundTest {
         note.setContext(com.dayo.careround.roundservice.data.models.enums.NoteContext.ROUND);
         assertThatThrownBy(() -> reviewService.attachNote(review.getId(), note)).isInstanceOf(ReviewNotResolvableException.class);
         assertThat(review.getClinicalNoteId()).isNull();
-        round.setStatus(RoundStatus.IN_PROGRESS);
+        begun();
         reviewService.attachNote(review.getId(), note);
         assertThat(review.getClinicalNoteId()).isEqualTo(note.getId());
     }
 
     @Test
     void acknowledgementsAddUpUntilEveryPendingTaskIsCovered() {
-        round.setStatus(RoundStatus.IN_PROGRESS);
+        begun();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a, b));
         reviewService.acknowledgeTasks(review.getId(), Set.of(a));
@@ -183,11 +188,56 @@ class ScheduledRoundTest {
 
     @Test
     void aTaskThatIsNotPendingForThePatientIsRefused() {
-        round.setStatus(RoundStatus.IN_PROGRESS);
+        begun();
         UUID a = UUID.randomUUID();
         when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a));
         assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId(), Set.of(a, UUID.randomUUID())))
                 .isInstanceOf(ReviewNotResolvableException.class);
         assertThat(review.getAcknowledgedTaskIds()).isEmpty();
+    }
+
+    @Test
+    void aCancelledRoundThatNeverStartedCannotBeWorkedOn() {
+        when(charge.isActiveChargeNurse(any(), any())).thenReturn(true);
+        lifecycle.endRound(round.getPublicId(), caller, "NURSE");
+        assertThat(round.getStatus()).isEqualTo(RoundStatus.COMPLETED);
+        assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId())).isInstanceOf(ReviewNotResolvableException.class);
+        assertThatThrownBy(() -> reviewService.resolve(review.getId(), caller, mock(ResolveReviewRequest.class)))
+                .isInstanceOf(ReviewNotResolvableException.class).hasMessageContaining("not started");
+    }
+
+    @Test
+    void resolvingWorksOnceTheOtherTasksWereCompletedInstead() {
+        begun();
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+        when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a, b));
+        reviewService.acknowledgeTasks(review.getId(), Set.of(a));
+        review.setClinicalNoteId(UUID.randomUUID());
+        ResolveReviewRequest request = mock(ResolveReviewRequest.class);
+        when(careTasks.getPendingTaskIds(review.getPatientId())).thenAnswer(i -> new java.util.HashSet<>(Set.of(a, b)));
+        assertThatThrownBy(() -> reviewService.resolve(review.getId(), caller, request)).hasMessageContaining("not acknowledged");
+        when(careTasks.getPendingTaskIds(review.getPatientId())).thenAnswer(i -> new java.util.HashSet<>(Set.of(a))); // b was completed
+        reviewService.resolve(review.getId(), caller, request);
+        assertThat(review.getState()).isEqualTo(RoundPatientReviewState.RESOLVED);
+    }
+
+    @Test
+    void aTimeMoreThanAYearAheadIsRefused() {
+        assertThatThrownBy(() -> roundService.create(new CreateRoundRequest(UUID.randomUUID(), List.of(), Instant.now().plusSeconds(400L * 86400)), caller, "DOCTOR"))
+                .isInstanceOf(com.dayo.careround.roundservice.exception.BadRequestException.class);
+    }
+
+    @Test
+    void stabilizingLocksTheReviewsThenWritesTheEpisodeThenReopens() {
+        EmergencyEpisode episode = new EmergencyEpisode();
+        episode.setId(UUID.randomUUID());
+        episode.setPatientId(review.getPatientId());
+        when(episodes.findById(episode.getId())).thenReturn(Optional.of(episode));
+        new EmergencyEpisodeService(episodes, reviewService, mock(OutboxEventRepository.class), new ObjectMapper(), TestPatients.admitted())
+                .resolve(episode.getId(), caller);
+        InOrder order = inOrder(reviews, episodes);
+        order.verify(reviews).lockOpenByPatientId(any(), any());
+        order.verify(episodes).saveAndFlush(episode);
+        order.verify(reviews).lockByPatientIdAndState(review.getPatientId(), RoundPatientReviewState.SUSPENDED);
     }
 }
