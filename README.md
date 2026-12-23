@@ -31,6 +31,10 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   without a valid `patientPublicId` goes there at once.
 - **Postman:** `postman/` (Emergency flow). The discharge flow is in the gateway's `CareRound-Discharge` collection.
 
+- **Emergencies and rounds (FR-3.2):** a patient whose emergency is active joins a new round `SUSPENDED`, also when their review
+  is carried forward; stabilizing opens it. Declaring, stabilizing and creating a round take one Postgres lock per patient,
+  before any review or round is locked. Lock order: patient, reviews by id, round.
+
 ## Read side (rounds)
 
 | Endpoint | Who | Notes |
