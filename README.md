@@ -37,7 +37,7 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 
 ## Scheduled rounds and task acknowledgement (11c)
 
-- `POST /api/v1/rounds` takes an optional `scheduledFor` (in the future): the round is `SCHEDULED` and starts only with
+- `POST /api/v1/rounds` takes an optional `scheduledFor` (in the future, at most a year ahead): the round is `SCHEDULED` and starts only with
   `POST /api/v1/rounds/{publicId}/start` (doctor, or the ward's active charge nurse; repeatable; `COMPLETED` → 409).
   Nothing starts by itself at the planned time.
 - Before the start its reviews cannot be acknowledged, given a note or resolved (409). A patient discharged meanwhile is

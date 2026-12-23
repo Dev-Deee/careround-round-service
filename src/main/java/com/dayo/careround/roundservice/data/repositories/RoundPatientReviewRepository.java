@@ -18,7 +18,8 @@ public interface RoundPatientReviewRepository extends JpaRepository<RoundPatient
 
     @Query("select r.roundId, r.state, count(r) from RoundPatientReview r where r.roundId in :roundIds group by r.roundId, r.state")
     List<Object[]> countByRoundAndState(@Param("roundIds") Collection<UUID> roundIds);
-    Optional<RoundPatientReview> findByRoundIdAndPatientId(UUID roundId, UUID patientId);
+    // More than one only in rounds from before 11c, when a patient could be listed twice.
+    List<RoundPatientReview> findByRoundIdAndPatientId(UUID roundId, UUID patientId);
 
     // Row lock for a read-check-write of one review. It must be the transaction's first load of that review: Hibernate
     // does not refresh an entity it already holds.

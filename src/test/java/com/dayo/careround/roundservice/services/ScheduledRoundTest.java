@@ -46,7 +46,8 @@ class ScheduledRoundTest {
     private final RoundService roundService = new RoundService(rounds, reviews, TestPatients.admitted(), wards, episodes);
     private final RoundPatientReviewService reviewService = new RoundPatientReviewService(reviews, episodes, roundService, rounds,
             mock(OutboxEventRepository.class), new ObjectMapper(), careTasks, TestPatients.admitted(), TestTransactions.direct());
-    private final RoundLifecycleService lifecycle = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService);
+    private final RoundLifecycleService lifecycle = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService,
+            TestTransactions.direct());
     private final UUID caller = UUID.randomUUID();
     private final Round round = new Round();
     private final RoundPatientReview review = new RoundPatientReview();
@@ -274,10 +275,33 @@ class ScheduledRoundTest {
         UUID a = UUID.randomUUID();
         when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a));
         when(rounds.findByPublicId(round.getPublicId())).thenReturn(Optional.of(round));
-        when(reviews.findByRoundIdAndPatientId(round.getId(), review.getPatientId())).thenReturn(Optional.of(review));
+        RoundPatientReview closed = new RoundPatientReview(); // an old round may hold the patient twice
+        closed.setState(RoundPatientReviewState.RESOLVED);
+        when(reviews.findByRoundIdAndPatientId(round.getId(), review.getPatientId())).thenReturn(List.of(closed, review));
         reviewService.acknowledgeTask(round.getPublicId(), review.getPatientId(), a, caller);
         assertThat(review.acknowledgedTaskIds()).containsExactly(a);
         assertThatThrownBy(() -> reviewService.acknowledgeTask(round.getPublicId(), UUID.randomUUID(), a, caller))
                 .isInstanceOf(com.dayo.careround.roundservice.exception.ReviewNotFoundException.class);
+    }
+
+    @Test
+    void wardServiceIsAskedBeforeTheTransactionOpens() {
+        var manager = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        when(charge.isActiveChargeNurse(any(), any())).thenReturn(true);
+        new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService,
+                new org.springframework.transaction.support.TransactionTemplate(manager)).startRound(round.getPublicId(), caller, "NURSE");
+        var order = inOrder(charge, manager, reviews, rounds);
+        order.verify(charge).isActiveChargeNurse(any(), any());
+        order.verify(manager).getTransaction(any());
+        order.verify(reviews).lockByRoundId(round.getId());
+        order.verify(rounds).findForUpdateById(round.getId());
+        order.verify(manager).commit(any());
+    }
+
+    @Test
+    void startingIsNotTransactionalItself() throws Exception { // the annotation would open the transaction before the call
+        assertThat(RoundLifecycleService.class.getMethod("startRound", UUID.class, UUID.class, String.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isFalse();
+        assertThat(RoundLifecycleService.class.isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isFalse();
     }
 }

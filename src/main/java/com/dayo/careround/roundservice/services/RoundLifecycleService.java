@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import org.springframework.transaction.support.TransactionTemplate;
 import com.dayo.careround.roundservice.exception.RoundNotStartableException;
 import com.dayo.careround.roundservice.data.models.Round;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
@@ -28,17 +29,20 @@ public class RoundLifecycleService {
     private final RoundPatientReviewService reviewService;
     private final ChargeVerificationClient chargeVerificationClient;
     private final RoundService roundService;
+    private final TransactionTemplate transactionTemplate;
 
     /**
      * Starts a SCHEDULED round: a doctor, or the ward's active charge nurse. Starting it again changes nothing. A patient
      * with an active emergency is SUSPENDED, as if the emergency had been declared during the round.
      */
-    @Transactional
     public RoundResponse startRound(UUID roundPublicId, UUID callerUserId, String callerRole) {
         RoundRepository.RoundKey key = roundRepository.findKeyByPublicId(roundPublicId)
                 .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
-        requireDoctorOrChargeNurse(key.getWardId(), callerUserId, callerRole, "start");
+        requireDoctorOrChargeNurse(key.getWardId(), callerUserId, callerRole, "start"); // may ask ward-service: no transaction yet
+        return transactionTemplate.execute(tx -> startLocked(key, callerUserId, callerRole));
+    }
 
+    private RoundResponse startLocked(RoundRepository.RoundKey key, UUID callerUserId, String callerRole) {
         // Same lock order as everywhere: the reviews, then the round.
         List<RoundPatientReview> reviews = reviewRepository.lockByRoundId(key.getId());
         Round round = roundRepository.findForUpdateById(key.getId())

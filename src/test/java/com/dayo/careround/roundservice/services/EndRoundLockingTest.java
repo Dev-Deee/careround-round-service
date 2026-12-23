@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.TestTransactions;
 import com.dayo.careround.roundservice.data.models.Round;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
 import com.dayo.careround.roundservice.data.models.enums.RoundPatientReviewState;
@@ -33,7 +34,8 @@ class EndRoundLockingTest {
     private final RoundPatientReviewService reviewService = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
             roundService, rounds, mock(OutboxEventRepository.class), new ObjectMapper(), mock(CareTaskQueryClient.class),
             com.dayo.careround.roundservice.TestPatients.admitted(), com.dayo.careround.roundservice.TestTransactions.direct());
-    private final RoundLifecycleService lifecycle = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService);
+    private final RoundLifecycleService lifecycle = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService,
+            TestTransactions.direct());
     private final UUID caller = UUID.randomUUID();
 
     private Round round(RoundStatus status) {

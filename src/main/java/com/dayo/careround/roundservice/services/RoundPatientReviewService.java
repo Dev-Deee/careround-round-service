@@ -100,7 +100,8 @@ public class RoundPatientReviewService {
     public void acknowledgeTask(UUID roundPublicId, UUID patientId, UUID taskId, UUID staffId) {
         Round round = roundRepository.findByPublicId(roundPublicId)
                 .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
-        RoundPatientReview review = reviewRepository.findByRoundIdAndPatientId(round.getId(), patientId)
+        RoundPatientReview review = reviewRepository.findByRoundIdAndPatientId(round.getId(), patientId).stream()
+                .min(java.util.Comparator.comparing(r -> r.getState() != RoundPatientReviewState.PENDING && r.getState() != RoundPatientReviewState.SUSPENDED))
                 .orElseThrow(() -> new ReviewNotFoundException("This patient is not on that round"));
         acknowledgeTasks(review.getId(), Set.of(taskId), staffId);
     }

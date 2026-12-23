@@ -61,7 +61,7 @@ public class RoundService {
         // Discharged patients are left out rather than failing the round for everyone else.
         List<UUID> included = new ArrayList<>();
         List<UUID> excluded = new ArrayList<>();
-        for (UUID patientId : request.patientIds()) {
+        for (UUID patientId : new java.util.LinkedHashSet<>(request.patientIds())) { // listed twice counts once
             PatientExistsResponse patient = patientVerificationClient.lookup(patientId);
             if (!patient.getExists()) {
                 throw new PatientNotFoundException("No patient with id " + patientId + " exists");
