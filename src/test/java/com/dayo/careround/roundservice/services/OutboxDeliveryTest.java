@@ -183,4 +183,87 @@ class OutboxDeliveryTest {
         assertThat(big.getStatus()).isEqualTo(OutboxStatus.DEAD_LETTER);
         assertThat(next.getStatus()).isEqualTo(OutboxStatus.SENT);
     }
+
+    private final EmergencyEventPublisher emergencies = new EmergencyEventPublisher(rows, sender, new OutboxRetryPolicy());
+
+    private void declared(OutboxEvent... events) {
+        for (OutboxEvent e : events) of(e, EmergencyEventPublisher.TOPIC);
+        when(rows.findDueOfType(any(), any(), eq(EmergencyEventPublisher.TOPIC), any())).thenAnswer(i -> java.util.Arrays.stream(events)
+                .filter(e -> e.getStatus() == i.getArgument(0)).filter(e -> !e.getNextRetryAt().isAfter(i.getArgument(1))).toList());
+    }
+
+    @Test
+    void anEmergencyGoesOutWhileAnotherTopicIsStuckAndTheCircuitIsOpen() throws Exception {
+        OutboxEvent e = row("e");
+        declared(e);
+        pending(row("a"), e);
+        when(kafka.send(eq("T"), any(), any())).thenReturn(new CompletableFuture<>()); // no answer: blocks for 15 s
+        when(kafka.send(EmergencyEventPublisher.TOPIC, "e", "{}")).thenReturn(ok());
+        Thread other = new Thread(publisher::processPendingEvents);
+        other.start();
+        verify(kafka, timeout(2000)).send("T", "a", "{}");
+        emergencies.poll();
+        assertThat(e.getStatus()).isEqualTo(OutboxStatus.SENT);
+        other.interrupt();
+        other.join(2000);
+    }
+
+    @Test
+    void onlyTheEmergencyThreadSendsDeclaredEmergencies() {
+        OutboxEvent e = of(row("e"), EmergencyEventPublisher.TOPIC);
+        pending(e);
+        publisher.processPendingEvents();
+        verifyNoInteractions(kafka);
+    }
+
+    @Test
+    void anEmergencyIsNeverGivenUpOnAndNoErrorEndsTheThread() {
+        OutboxEvent a = row("a"), b = row("b");
+        declared(a, b);
+        when(kafka.send(any(), eq("a"), any())).thenReturn(failed(new RecordTooLargeException("refused")));
+        when(kafka.send(any(), eq("b"), any())).thenReturn(ok());
+        emergencies.poll();
+        assertThat(a.getStatus()).isEqualTo(OutboxStatus.PENDING);
+        assertThat(a.getNextRetryAt()).isAfter(Instant.now().plusSeconds(50));
+        assertThat(b.getStatus()).isEqualTo(OutboxStatus.SENT); // the refused one is not in its way
+
+        OutboxEvent c = row("c"), d = row("d");
+        declared(c, d);
+        kafkaDown();
+        for (int i = 0; i < 50; i++) emergencies.poll();
+        assertThat(List.of(c.getStatus(), d.getStatus())).containsOnly(OutboxStatus.PENDING);
+        assertThat(c.getAttempts()).isEqualTo(50);
+        assertThat(c.getNextRetryAt()).isBefore(Instant.now());
+
+        when(rows.findDueOfType(any(), any(), any(), any())).thenThrow(new IllegalStateException("database away"));
+        emergencies.poll(); // does not throw
+    }
+
+    @Test
+    void oneEmergencyThatKeepsFailingDoesNotHoldUpTheNext() {
+        OutboxEvent odd = row("odd"), next = row("next");
+        declared(odd, next);
+        when(kafka.send(any(), eq("odd"), any())).thenAnswer(i -> failed(new TimeoutException("only this one")));
+        when(kafka.send(any(), eq("next"), any())).thenReturn(ok());
+        when(kafka.send("health-check", "ping")).thenReturn(ok());
+        emergencies.poll();
+        assertThat(next.getStatus()).isEqualTo(OutboxStatus.SENT);
+        assertThat(odd.getStatus()).isEqualTo(OutboxStatus.PENDING);
+    }
+
+    @Test
+    void theThreadStartsAndSurvivesEvenAnError() throws Exception {
+        OutboxEvent e = row("e");
+        of(e, EmergencyEventPublisher.TOPIC);
+        when(rows.findDueOfType(any(), any(), any(), any())).thenThrow(new NoClassDefFoundError("x")).thenReturn(List.of(e));
+        when(kafka.send(EmergencyEventPublisher.TOPIC, "e", "{}")).thenReturn(ok());
+        assertThat(EmergencyEventPublisher.class.getDeclaredMethod("start").isAnnotationPresent(jakarta.annotation.PostConstruct.class)).isTrue();
+        emergencies.start();
+        try {
+            verify(rows, timeout(5000).atLeastOnce()).save(e);
+            assertThat(e.getStatus()).isEqualTo(OutboxStatus.SENT);
+        } finally {
+            emergencies.stop();
+        }
+    }
 }

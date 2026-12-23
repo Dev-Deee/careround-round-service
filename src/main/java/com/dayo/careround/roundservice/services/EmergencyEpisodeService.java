@@ -118,14 +118,15 @@ public class EmergencyEpisodeService {
 
             OutboxEvent event = new OutboxEvent();
             event.setIdempotencyKey("emergency-declared-" + episode.getId());
-            event.setEventType("PATIENT_EMERGENCY_DECLARED");
+            event.setEventType(EmergencyEventPublisher.TOPIC);
             event.setStatus(OutboxStatus.PENDING);
             event.setPayload(objectMapper.writeValueAsString(payload));
             event.setAttempts(0);
             event.setNextRetryAt(Instant.now());
             outboxEventRepository.save(event);
         } catch (Exception e) {
-            log.error("Failed to build PATIENT_EMERGENCY_DECLARED outbox event: {}", e.getMessage(), e);
+            // Not swallowed: the declaration rolls back, so nobody believes the ward was told.
+            throw new IllegalStateException("The emergency could not be announced", e);
         }
     }
 

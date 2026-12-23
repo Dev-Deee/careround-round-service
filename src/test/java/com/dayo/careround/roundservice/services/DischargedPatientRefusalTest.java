@@ -164,4 +164,11 @@ class DischargedPatientRefusalTest {
         when(rounds.save(any())).thenAnswer(i -> { ((com.dayo.careround.roundservice.data.models.Round) i.getArgument(0)).setId(UUID.randomUUID()); return i.getArgument(0); });
         return new RoundService(rounds, reviews, patients, wards, mock(EmergencyEpisodeRepository.class));
     }
+
+    @Test
+    void anEmergencyThatCannotBeAnnouncedIsNotDeclared() { // the exception rolls the declaration back
+        when(outbox.save(any())).thenThrow(new IllegalStateException("database"));
+        assertThatThrownBy(() -> emergencies(TestPatients.admitted()).declare(doctor, new DeclareEmergencyRequest(patient, "d")))
+                .isInstanceOf(IllegalStateException.class);
+    }
 }

@@ -5,6 +5,8 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 - **REST:** `/api/v1/rounds`, `/api/v1/reviews`, `/api/v1/notes`, `/api/v1/emergencies`.
 - **Events (transactional outbox → Kafka, record key = outbox idempotency key):** `PATIENT_EMERGENCY_DECLARED`,
   `PATIENT_EMERGENCY_RESOLVED`, `PATIENT_REVIEW_COMPLETED`, each with `patientId`, `wardId`, `occurredAt`.
+- **Declared emergencies** (`PATIENT_EMERGENCY_DECLARED`) have their own sender thread: tried every second, never behind other
+  events, and never dead-lettered. If Kafka refuses one, that is logged as an error and tried again every minute.
 - **gRPC clients:** patient-service (`PatientExists`, gives the ward for emergency events), ward-service (`WardExists`
   on round creation, charge-nurse checks), care-task-service (pending task ids before a review resolves).
 - Round creation verifies the ward (404 unknown, 503 unreachable). Declaring an emergency never blocks on a lookup:
