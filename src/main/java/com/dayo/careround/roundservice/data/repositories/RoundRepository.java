@@ -18,4 +18,13 @@ public interface RoundRepository extends JpaRepository<Round, UUID>, JpaSpecific
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Round r where r.id = :id")
     Optional<Round> findForUpdateById(@Param("id") UUID id);
+
+    // Ids only, so that the entity is not loaded before findForUpdateById.
+    interface RoundKey {
+        UUID getId();
+        UUID getWardId();
+    }
+
+    @Query("select r.id as id, r.wardId as wardId from Round r where r.publicId = :publicId")
+    Optional<RoundKey> findKeyByPublicId(@Param("publicId") UUID publicId);
 }

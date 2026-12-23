@@ -61,14 +61,14 @@ class CloseForDischargeTest {
         round(r1); round(r2);
         RoundPatientReview pending = review(r1, patient, RoundPatientReviewState.PENDING);
         RoundPatientReview suspended = review(r2, patient, RoundPatientReviewState.SUSPENDED);
-        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(pending, suspended));
+        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(pending, suspended), List.of());
         when(reviews.findByRoundId(any())).thenReturn(List.of());
 
         assertThat(service.closeForDischarge(patient)).isEqualTo(2);
 
         assertThat(pending.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
         assertThat(suspended.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
-        verify(reviews).lockOpenInUnfinishedRounds(patient, List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
+        verify(reviews, times(2)).lockOpenInUnfinishedRounds(patient, List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
         verify(roundService).recheckCompletion(r1);
         verify(roundService).recheckCompletion(r2);
         verifyNoInteractions(outbox); // no PATIENT_REVIEW_COMPLETED
@@ -81,7 +81,7 @@ class CloseForDischargeTest {
         Round round = round(id);
         RoundPatientReview mine = review(id, patient, RoundPatientReviewState.PENDING);
         RoundPatientReview other = review(id, UUID.randomUUID(), RoundPatientReviewState.RESOLVED);
-        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(mine));
+        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(mine), List.of());
         when(reviews.findByRoundId(id)).thenReturn(List.of(mine, other));
 
         service.closeForDischarge(patient);
@@ -96,7 +96,7 @@ class CloseForDischargeTest {
         Round round = round(id);
         RoundPatientReview mine = review(id, patient, RoundPatientReviewState.PENDING);
         RoundPatientReview other = review(id, UUID.randomUUID(), RoundPatientReviewState.PENDING);
-        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(mine));
+        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(mine), List.of());
         when(reviews.findByRoundId(id)).thenReturn(List.of(mine, other));
 
         service.closeForDischarge(patient);
@@ -134,26 +134,42 @@ class CloseForDischargeTest {
         RoundPatientReview review = review(r1, patient, RoundPatientReviewState.PENDING);
         review.setTasksAcknowledged(true);
         review.setClinicalNoteId(UUID.randomUUID());
-        when(reviews.findById(review.getId())).thenReturn(Optional.of(review));
+        when(reviews.findPatientIdById(review.getId())).thenReturn(Optional.of(patient));
+        when(reviews.findForUpdateById(review.getId())).thenReturn(Optional.of(review));
         when(reviews.findByRoundId(r1)).thenReturn(List.of(review));
 
         service.resolve(review.getId(), UUID.randomUUID(), new com.dayo.careround.roundservice.dto.request.ResolveReviewRequest("Stable"));
 
         var order = inOrder(reviews, rounds);
         order.verify(reviews).saveAndFlush(review);
-        order.verify(rounds).findForUpdateById(r1);
+        order.verify(rounds, atLeastOnce()).findForUpdateById(r1);
     }
 
     @Test
     void carryForwardWritesTheReviewAndLeavesTheRoundToEndRound() {
         UUID r1 = UUID.randomUUID();
         RoundPatientReview review = review(r1, patient, RoundPatientReviewState.SUSPENDED);
-        when(reviews.findById(review.getId())).thenReturn(Optional.of(review));
+        when(reviews.findPatientIdById(review.getId())).thenReturn(Optional.of(patient));
+        when(reviews.findForUpdateById(review.getId())).thenReturn(Optional.of(review));
 
         service.carryForward(review.getId(), UUID.randomUUID());
 
         assertThat(review.getState()).isEqualTo(RoundPatientReviewState.CARRIED_FORWARD);
         verify(reviews).saveAndFlush(review);
         verify(rounds, never()).findForUpdateById(any());
+    }
+
+    @Test
+    void aReviewCarriedIntoANewRoundWhileTheDischargeWaitedIsClosedToo() {
+        UUID next = UUID.randomUUID();
+        round(next);
+        RoundPatientReview carried = review(next, patient, RoundPatientReviewState.PENDING);
+        when(reviews.lockOpenInUnfinishedRounds(eq(patient), anyCollection())).thenReturn(List.of(), List.of(carried), List.of());
+        when(reviews.findByRoundId(next)).thenReturn(List.of(carried));
+
+        assertThat(service.closeForDischarge(patient)).isEqualTo(1);
+
+        assertThat(carried.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
+        verify(roundService).recheckCompletion(next);
     }
 }

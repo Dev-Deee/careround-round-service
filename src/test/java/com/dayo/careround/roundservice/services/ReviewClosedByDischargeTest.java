@@ -11,6 +11,7 @@ import com.dayo.careround.roundservice.data.repositories.NoteRepository;
 import com.dayo.careround.roundservice.data.repositories.OutboxEventRepository;
 import com.dayo.careround.roundservice.data.repositories.RoundPatientReviewRepository;
 import com.dayo.careround.roundservice.data.repositories.RoundRepository;
+import com.dayo.careround.roundservice.dto.request.ResolveReviewRequest;
 import com.dayo.careround.roundservice.exception.NoteReviewMismatchException;
 import com.dayo.careround.roundservice.exception.ReviewNotResolvableException;
 import com.dayo.careround.roundservice.grpc.CareTaskQueryClient;
@@ -114,5 +115,54 @@ class ReviewClosedByDischargeTest {
         Note late = draft(resolved.getPatientId());
         assertThatThrownBy(() -> noteService.commit(late.getId(), late.getAuthorId(), resolved.getId()))
                 .isInstanceOf(NoteReviewMismatchException.class);
+    }
+
+    @Test
+    void aResolvedReviewCannotBeAcknowledgedAgain() {
+        RoundPatientReview r = review(RoundPatientReviewState.RESOLVED);
+
+        assertThatThrownBy(() -> service.acknowledgeTasks(r.getId())).isInstanceOf(ReviewNotResolvableException.class);
+
+        assertThat(r.getAcknowledgedTaskIds()).isEmpty();
+        verify(reviews, never()).save(any());
+    }
+
+    @Test
+    void resolvingIsRefusedAndTellsNobody() {
+        RoundPatientReview r = review(RoundPatientReviewState.DISCHARGED);
+        r.setTasksAcknowledged(true);
+        r.setClinicalNoteId(UUID.randomUUID());
+
+        assertThatThrownBy(() -> service.resolve(r.getId(), UUID.randomUUID(), new ResolveReviewRequest("Stable")))
+                .isInstanceOf(ReviewNotResolvableException.class);
+
+        assertThat(r.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
+        var order = inOrder(careTasks, reviews);
+        order.verify(careTasks).getPendingTaskIds(r.getPatientId()); // no lock is held during the call
+        order.verify(reviews).findForUpdateById(r.getId());
+        verify(reviews, never()).findById(any());
+        verifyNoInteractions(outbox, roundService);
+    }
+
+    @Test
+    void itIsNotCarriedForward() {
+        RoundPatientReview r = review(RoundPatientReviewState.DISCHARGED);
+
+        assertThatThrownBy(() -> service.carryForward(r.getId(), UUID.randomUUID())).isInstanceOf(ReviewNotResolvableException.class);
+
+        verify(reviews, never()).save(any());
+        verify(reviews, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void anEmergencySuspendsOnlyWhatTheLockedQueryReturns() {
+        UUID patient = UUID.randomUUID();
+
+        service.suspendForEmergency(patient);
+        service.reopenAfterStabilization(patient);
+
+        verify(reviews).lockByPatientIdAndState(patient, RoundPatientReviewState.PENDING);
+        verify(reviews).lockByPatientIdAndState(patient, RoundPatientReviewState.SUSPENDED);
+        verifyNoMoreInteractions(reviews);
     }
 }

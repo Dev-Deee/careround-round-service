@@ -108,11 +108,16 @@ public class RoundPatientReviewService {
      * + status summary set.
      * Note commitment itself is verified by the caller (NoteService) before this is invoked —
      * this method assumes clinicalNoteId already points to a COMMITTED note.
+     * The review is locked and read only after care-task-service has answered: a discharge that closed it meanwhile
+     * wins (409, no PATIENT_REVIEW_COMPLETED).
      */
     @Transactional
     public RoundPatientReviewResponse resolve(UUID reviewId, UUID doctorId, ResolveReviewRequest request) {
-        RoundPatientReview review = findOrThrow(reviewId);
+        UUID patientId = reviewRepository.findPatientIdById(reviewId)
+                .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
+        Set<UUID> unacknowledged = new HashSet<>(careTaskQueryClient.getPendingTaskIds(patientId));
 
+        RoundPatientReview review = lockOrThrow(reviewId);
         if (review.getState() != RoundPatientReviewState.PENDING) {
             throw new ReviewNotResolvableException(
                     "Only a PENDING review can be resolved — current state: " + review.getState());
@@ -120,7 +125,6 @@ public class RoundPatientReviewService {
         if (!review.isTasksAcknowledged()) {
             throw new ReviewNotResolvableException("Tasks must be acknowledged before resolving");
         }
-        Set<UUID> unacknowledged = new HashSet<>(careTaskQueryClient.getPendingTaskIds(review.getPatientId()));
         unacknowledged.removeAll(review.getAcknowledgedTaskIds());
         if (!unacknowledged.isEmpty()) {
             throw new ReviewNotResolvableException(unacknowledged.size()
@@ -137,7 +141,8 @@ public class RoundPatientReviewService {
         // Written now, before the round is locked: a discharge locks the review and then the round, so the opposite
         // order here could deadlock with it.
         reviewRepository.saveAndFlush(review);
-        roundRepository.findById(review.getRoundId())
+        // Locked at its first load: the whole row is written back, so a stale copy would undo a round just ended.
+        roundRepository.findForUpdateById(review.getRoundId())
                 .filter(round -> round.getConductedBy() == null)
                 .ifPresent(round -> { round.setConductedBy(doctorId); roundRepository.save(round); });
 
@@ -148,11 +153,11 @@ public class RoundPatientReviewService {
     }
 
     /**
-     * Called when a patient's EmergencyEpisode is declared.
+     * Called when a patient's EmergencyEpisode is declared. A review that a discharge closed stays closed.
      */
     @Transactional
     public void suspendForEmergency(UUID patientId) {
-        reviewRepository.findByPatientIdAndState(patientId, RoundPatientReviewState.PENDING).stream()
+        reviewRepository.lockByPatientIdAndState(patientId, RoundPatientReviewState.PENDING).stream()
                 .filter(this::isInActiveRound)
                 .forEach(review -> {
                     review.setState(RoundPatientReviewState.SUSPENDED);
@@ -165,7 +170,7 @@ public class RoundPatientReviewService {
      */
     @Transactional
     public void reopenAfterStabilization(UUID patientId) {
-        reviewRepository.findByPatientIdAndState(patientId, RoundPatientReviewState.SUSPENDED).stream()
+        reviewRepository.lockByPatientIdAndState(patientId, RoundPatientReviewState.SUSPENDED).stream()
                 .filter(this::isInActiveRound)
                 .forEach(review -> {
                     review.setState(RoundPatientReviewState.PENDING);
@@ -180,15 +185,25 @@ public class RoundPatientReviewService {
      */
     @Transactional
     public int closeForDischarge(UUID patientId) {
-        List<RoundPatientReview> open = reviewRepository.lockOpenInUnfinishedRounds(patientId,
-                List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
         Set<UUID> rounds = new java.util.TreeSet<>();
-        for (RoundPatientReview review : open) {
-            review.setState(RoundPatientReviewState.DISCHARGED);
-            reviewRepository.save(review);
-            rounds.add(review.getRoundId());
+        int closed = closeOpenReviews(patientId, rounds);
+        // Looks again until nothing is open: if the first search waited for a round being ended, the patient's review
+        // was carried into a new round that the first search could not see.
+        for (int more = closeOpenReviews(patientId, rounds); more > 0; more = closeOpenReviews(patientId, rounds)) {
+            closed += more;
         }
         rounds.forEach(roundService::recheckCompletion);
+        return closed;
+    }
+
+    private int closeOpenReviews(UUID patientId, Set<UUID> rounds) {
+        List<RoundPatientReview> open = reviewRepository.lockOpenInUnfinishedRounds(patientId,
+                List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
+        for (RoundPatientReview review : open) {
+            review.setState(RoundPatientReviewState.DISCHARGED);
+            reviewRepository.saveAndFlush(review);
+            rounds.add(review.getRoundId());
+        }
         return open.size();
     }
 
@@ -199,7 +214,7 @@ public class RoundPatientReviewService {
      */
     @Transactional
     public void carryForward(UUID reviewId, UUID newRoundId) {
-        RoundPatientReview review = findOrThrow(reviewId);
+        RoundPatientReview review = lockOrThrow(reviewId);
 
         if (review.getState() != RoundPatientReviewState.SUSPENDED) {
             throw new ReviewNotResolvableException(
@@ -218,11 +233,6 @@ public class RoundPatientReviewService {
 
     private RoundPatientReview lockOrThrow(UUID reviewId) {
         return reviewRepository.findForUpdateById(reviewId)
-                .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
-    }
-
-    private RoundPatientReview findOrThrow(UUID reviewId) {
-        return reviewRepository.findById(reviewId)
                 .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
     }
 

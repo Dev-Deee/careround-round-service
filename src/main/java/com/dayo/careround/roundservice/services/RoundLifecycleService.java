@@ -35,17 +35,26 @@ public class RoundLifecycleService {
      */
     @Transactional
     public RoundResponse endRound(UUID roundPublicId, UUID callerUserId, String callerRole) {
-        Round round = roundRepository.findByPublicId(roundPublicId)
+        RoundRepository.RoundKey key = roundRepository.findKeyByPublicId(roundPublicId)
                 .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
 
         boolean authorized = "DOCTOR".equals(callerRole)
-                || ("NURSE".equals(callerRole) && chargeVerificationClient.isActiveChargeNurse(round.getWardId(), callerUserId));
+                || ("NURSE".equals(callerRole) && chargeVerificationClient.isActiveChargeNurse(key.getWardId(), callerUserId));
 
         if (!authorized) {
             throw new NotAuthorizedToEndRoundException("Only a doctor or the active charge nurse for this ward may end a round");
         }
 
-        List<RoundPatientReview> suspended = reviewRepository.findByRoundId(round.getId()).stream()
+        // Locked after ward-service has answered: every review first, then the round. Both are read fresh here, so a
+        // review closed by a discharge is not carried forward and a round already ended is not ended twice.
+        List<RoundPatientReview> reviews = reviewRepository.lockByRoundId(key.getId());
+        Round round = roundRepository.findForUpdateById(key.getId())
+                .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
+        if (round.getStatus() == RoundStatus.COMPLETED) {
+            return roundService.toResponse(round);
+        }
+
+        List<RoundPatientReview> suspended = reviews.stream()
                 .filter(r -> r.getState() == RoundPatientReviewState.SUSPENDED)
                 .toList();
 
