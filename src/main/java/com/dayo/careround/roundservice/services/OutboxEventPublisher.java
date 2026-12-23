@@ -43,7 +43,7 @@ public class OutboxEventPublisher {
         }
 
         Instant now = Instant.now();
-        Set<String> skip = new HashSet<>(Set.of("")); // never empty: "not in ()" is not valid SQL
+        Set<String> skip = new HashSet<>(Set.of(EmergencyEventPublisher.TOPIC)); // has its own thread; also, "not in ()" is not valid SQL
         held.forEach((topic, hold) -> { if (hold.until().isAfter(now)) skip.add(topic); });
         List<OutboxEvent> pending = outboxEventRepository.findDue(OutboxStatus.PENDING, now, skip, PageRequest.of(0, BATCH_SIZE));
 

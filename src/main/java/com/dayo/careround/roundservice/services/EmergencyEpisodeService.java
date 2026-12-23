@@ -111,7 +111,7 @@ public class EmergencyEpisodeService {
 
             OutboxEvent event = new OutboxEvent();
             event.setIdempotencyKey("emergency-declared-" + episode.getId());
-            event.setEventType("PATIENT_EMERGENCY_DECLARED");
+            event.setEventType(EmergencyEventPublisher.TOPIC);
             event.setStatus(OutboxStatus.PENDING);
             event.setPayload(objectMapper.writeValueAsString(payload));
             event.setAttempts(0);

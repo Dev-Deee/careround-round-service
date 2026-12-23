@@ -1,0 +1,75 @@
+package com.dayo.careround.roundservice.services;
+
+import com.dayo.careround.roundservice.data.models.OutboxEvent;
+import com.dayo.careround.roundservice.data.models.enums.OutboxStatus;
+import com.dayo.careround.roundservice.data.repositories.OutboxEventRepository;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Declared emergencies have their own thread and their own query: they never wait behind other events, a slow topic or the
+ * circuit breaker, and are never given up on. Everything else goes through OutboxEventPublisher.
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class EmergencyEventPublisher {
+
+    public static final String TOPIC = "PATIENT_EMERGENCY_DECLARED";
+    private static final int BATCH_SIZE = 100;
+    private static final long REJECTED_RETRY_SECONDS = 60;
+
+    private final OutboxEventRepository outboxEventRepository;
+    private final KafkaEventSender kafkaEventSender;
+    private final OutboxRetryPolicy retryPolicy;
+    // Not Spring's scheduler: that has one thread, which a send to a silent broker blocks.
+    private final ScheduledExecutorService thread = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "emergency-outbox");
+        t.setDaemon(true);
+        return t;
+    });
+
+    @PostConstruct
+    void start() {
+        thread.scheduleWithFixedDelay(this::poll, 1, 1, TimeUnit.SECONDS);
+    }
+
+    @PreDestroy
+    void stop() {
+        thread.shutdownNow();
+    }
+
+    void poll() {
+        try {
+            sendDue();
+        } catch (Exception e) { // an exception that escapes would end the schedule for good
+            log.error("Declared emergencies could not be sent, trying again: {}", e.toString());
+        }
+    }
+
+    private void sendDue() {
+        for (OutboxEvent event : outboxEventRepository.findDueOfType(OutboxStatus.PENDING, Instant.now(), TOPIC, PageRequest.of(0, BATCH_SIZE))) {
+            KafkaEventSender.Result result = kafkaEventSender.send(TOPIC, event.getIdempotencyKey(), event.getPayload());
+            if (result == KafkaEventSender.Result.SENT) {
+                retryPolicy.recordSuccess(event);
+            } else {
+                retryPolicy.recordFailure(event); // stays PENDING
+            }
+            if (result == KafkaEventSender.Result.REJECTED) { // out of the way of the next emergency, but not given up
+                event.setNextRetryAt(Instant.now().plusSeconds(REJECTED_RETRY_SECONDS));
+                log.error("Kafka refused declared emergency {}: the ward is NOT alerted. Trying again in {} s", event.getIdempotencyKey(), REJECTED_RETRY_SECONDS);
+            }
+            outboxEventRepository.save(event);
+            if (result == KafkaEventSender.Result.UNAVAILABLE) return; // same topic, same answer: from the first one again in a second
+        }
+    }
+}
