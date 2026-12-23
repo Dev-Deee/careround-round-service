@@ -249,7 +249,9 @@ class OutboxDeliveryTest {
         when(kafka.send(any(), eq("odd"), any())).thenAnswer(i -> failed(new TimeoutException("only this one")));
         when(kafka.send(any(), eq("next"), any())).thenReturn(ok());
         when(kafka.send("health-check", "ping")).thenReturn(ok());
-        emergencies.poll();
+        emergencies.poll(); // stops at the failure: working through more old ones could keep a new emergency waiting for minutes
+        verify(kafka, never()).send(any(), eq("next"), any());
+        emergencies.poll(); // a second later: the failed one is held back
         assertThat(next.getStatus()).isEqualTo(OutboxStatus.SENT);
         assertThat(odd.getStatus()).isEqualTo(OutboxStatus.PENDING);
     }
