@@ -198,6 +198,12 @@ public class RoundPatientReviewService {
                 });
     }
 
+    // Before an episode is resolved: waits for whoever is starting, ending or resolving a review of the patient.
+    @Transactional
+    public void lockOpenReviews(UUID patientId) {
+        reviewRepository.lockOpenByPatientId(patientId, List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
+    }
+
     /**
      * Called when a scheduled round starts, with its reviews locked: emergencies declared before the start did not touch
      * them (suspendForEmergency skips a round that is not in progress).
@@ -213,12 +219,6 @@ public class RoundPatientReviewService {
             r.setState(RoundPatientReviewState.SUSPENDED);
             reviewRepository.save(r);
         });
-    }
-
-    // Before the episode is written, so that everyone locks reviews first and the episode after them.
-    @Transactional
-    public void lockOpenReviews(UUID patientId) {
-        reviewRepository.lockOpenByPatientId(patientId, List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
     }
 
     /**
@@ -277,7 +277,9 @@ public class RoundPatientReviewService {
         RoundPatientReview freshReview = new RoundPatientReview();
         freshReview.setRoundId(newRoundId);
         freshReview.setPatientId(review.getPatientId());
-        freshReview.setState(RoundPatientReviewState.PENDING);
+        // Still in the emergency that suspended it: suspended in the new round too. Stabilizing waits for this review's lock.
+        freshReview.setState(emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(review.getPatientId())
+                ? RoundPatientReviewState.SUSPENDED : RoundPatientReviewState.PENDING);
         reviewRepository.save(freshReview);
     }
 

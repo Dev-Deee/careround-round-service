@@ -31,6 +31,10 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   without a valid `patientPublicId` goes there at once.
 - **Postman:** `postman/` (Emergency flow). The discharge flow is in the gateway's `CareRound-Discharge` collection.
 
+- **Emergencies and rounds (FR-3.2):** a patient whose emergency is active joins a new round `SUSPENDED`, also when their review
+  is carried forward; stabilizing opens it. Declaring, stabilizing and creating a round take one Postgres lock per patient,
+  before any review or round is locked. Lock order: patient, reviews by id, round.
+
 ## Scheduled rounds and task acknowledgement (11c)
 
 - `POST /api/v1/rounds` takes an optional `scheduledFor` (in the future): the round is `SCHEDULED` and starts only with
@@ -38,9 +42,13 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   Nothing starts by itself at the planned time.
 - Before the start its reviews cannot be acknowledged, given a note or resolved (409). A patient discharged meanwhile is
   closed as in any round; one with an active emergency is `SUSPENDED` at the start. `/end` cancels a round never started.
-- `POST /api/v1/reviews/{id}/acknowledge-tasks`: without a body every pending task, as before; with `{"taskIds": [...]}`
-  only those. Acknowledgements add up (`acknowledgedTaskIds`); `tasksAcknowledged` turns true once all pending tasks are
-  covered. An id that is not pending for this patient → 409, an empty list → 400.
+- `POST /api/v1/reviews/{id}/acknowledge-tasks` `{"taskIds": [...]}`, or for one task
+  `POST /api/v1/rounds/{publicId}/patients/{patientId}/tasks/{taskId}/acknowledge`. Every task is named; the server never
+  expands "all" (missing, empty or misspelled list → 400). A task that is not pending for this patient → 409. Each
+  acknowledgement keeps who and when (`acknowledgements`); repeating one changes nothing.
+- Resolving checks the patient's pending tasks at that moment: each must be acknowledged. With none pending, no
+  acknowledgement is needed.
+- Lock order with a start: patient, reviews by id, round, emergency episode.
 
 ## Read side (rounds)
 

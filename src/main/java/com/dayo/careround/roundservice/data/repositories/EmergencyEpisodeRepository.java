@@ -21,6 +21,16 @@ public interface EmergencyEpisodeRepository extends JpaRepository<EmergencyEpiso
     @Query("select e from EmergencyEpisode e where e.patientId in :patientIds and e.resolvedAt is null order by e.id")
     List<EmergencyEpisode> lockActiveByPatientIds(@Param("patientIds") Collection<UUID> patientIds);
 
+    // One lock per patient, held until the transaction ends: declaring, stabilizing and opening a review for the patient run
+    // one at a time. Always taken before any review or round is locked.
+    @Query(value = "select cast(pg_advisory_xact_lock(hashtextextended('patient:' || cast(:patientId as text), 0)) as text)",
+            nativeQuery = true)
+    String lockPatient(@Param("patientId") UUID patientId);
+
+    // The id only, so that the episode is first loaded under the patient's lock.
+    @Query("select e.patientId from EmergencyEpisode e where e.id = :id")
+    Optional<UUID> findPatientIdById(@Param("id") UUID id);
+
     boolean existsByIdempotencyKey(String idempotencyKey);
     List<EmergencyEpisode> findByPatientId(UUID patientId);
 }

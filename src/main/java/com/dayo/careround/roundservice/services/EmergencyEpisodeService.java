@@ -43,6 +43,7 @@ public class EmergencyEpisodeService {
     public EmergencyEpisodeResponse declare(UUID declaredBy, DeclareEmergencyRequest request) {
         UUID wardId = verifyPatientAndGetWard(request.patientId());
 
+        emergencyEpisodeRepository.lockPatient(request.patientId());
         emergencyEpisodeRepository.findByPatientIdAndResolvedAtIsNull(request.patientId())
                 .ifPresent(existing -> {
                     throw new EmergencyAlreadyActiveException(
@@ -75,6 +76,11 @@ public class EmergencyEpisodeService {
 
     @Transactional
     public EmergencyEpisodeResponse resolve(UUID episodeId, UUID resolvedBy) {
+        UUID patientId = emergencyEpisodeRepository.findPatientIdById(episodeId)
+                .orElseThrow(() -> new EmergencyEpisodeNotFoundException("No emergency episode with that id"));
+        emergencyEpisodeRepository.lockPatient(patientId);
+        // Everyone locks reviews first and writes the episode after them; a round being ended is waited for here.
+        reviewService.lockOpenReviews(patientId);
         EmergencyEpisode episode = emergencyEpisodeRepository.findById(episodeId)
                 .orElseThrow(() -> new EmergencyEpisodeNotFoundException("No emergency episode with that id"));
 
@@ -82,10 +88,9 @@ public class EmergencyEpisodeService {
             return toResponse(episode); // already resolved — idempotent no-op, not an error
         }
 
-        reviewService.lockOpenReviews(episode.getPatientId());
         episode.setResolvedAt(Instant.now());
         episode.setResolvedBy(resolvedBy);
-        // Flushed before the reviews are read: a round starting right now either waits for this or is waited for.
+        // Flushed before the suspended reviews are read, in a statement that sees what others committed meanwhile.
         emergencyEpisodeRepository.saveAndFlush(episode);
 
         publishEmergencyResolved(episode);

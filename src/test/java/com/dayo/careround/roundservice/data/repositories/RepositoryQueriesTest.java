@@ -32,6 +32,7 @@ class RepositoryQueriesTest {
     void theLockingQueriesLockInIdOrder() {
         for (var m : java.util.stream.Stream.of(RoundRepository.class, RoundPatientReviewRepository.class, EmergencyEpisodeRepository.class)
                 .flatMap(c -> java.util.Arrays.stream(c.getDeclaredMethods()))
+                .filter(m -> !m.getName().equals("lockPatient")) // an advisory lock, not a row lock
                 .filter(m -> m.getName().startsWith("lock") || m.getName().startsWith("findForUpdate")).toList()) {
             assertThat(m.getAnnotation(org.springframework.data.jpa.repository.Lock.class)).as(m.getName()).isNotNull()
                     .extracting(l -> l.value()).isEqualTo(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);

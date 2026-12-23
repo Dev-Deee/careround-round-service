@@ -43,7 +43,7 @@ class ScheduledRoundTest {
     private final CareTaskQueryClient careTasks = mock(CareTaskQueryClient.class);
     private final ChargeVerificationClient charge = mock(ChargeVerificationClient.class);
     private final WardVerificationClient wards = mock(WardVerificationClient.class);
-    private final RoundService roundService = new RoundService(rounds, reviews, TestPatients.admitted(), wards);
+    private final RoundService roundService = new RoundService(rounds, reviews, TestPatients.admitted(), wards, episodes);
     private final RoundPatientReviewService reviewService = new RoundPatientReviewService(reviews, episodes, roundService, rounds,
             mock(OutboxEventRepository.class), new ObjectMapper(), careTasks, TestPatients.admitted(), TestTransactions.direct());
     private final RoundLifecycleService lifecycle = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService);
@@ -233,6 +233,7 @@ class ScheduledRoundTest {
         episode.setId(UUID.randomUUID());
         episode.setPatientId(review.getPatientId());
         when(episodes.findById(episode.getId())).thenReturn(Optional.of(episode));
+        when(episodes.findPatientIdById(episode.getId())).thenReturn(Optional.of(episode.getPatientId()));
         new EmergencyEpisodeService(episodes, reviewService, mock(OutboxEventRepository.class), new ObjectMapper(), TestPatients.admitted())
                 .resolve(episode.getId(), caller);
         InOrder order = inOrder(reviews, episodes);
