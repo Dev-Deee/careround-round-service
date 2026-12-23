@@ -42,7 +42,7 @@ public class NoteService {
     private final PatientVerificationClient patientVerificationClient;
     private final EmergencyEpisodeRepository emergencyEpisodeRepository;
 
-    @Transactional
+    // Not one transaction: patient-service is asked first and only the save needs the database.
     public NoteResponse create(UUID authorId, CreateNoteRequest request) {
         // roundId is the round's publicId (the id clients see); an unknown one is rejected rather than stored.
         if (request.roundId() != null && roundRepository.findByPublicId(request.roundId()).isEmpty()) {
