@@ -3,7 +3,6 @@ package com.dayo.careround.roundservice.services;
 import com.dayo.careround.roundservice.exception.PatientServiceUnavailableException;
 import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
 import org.springframework.transaction.support.TransactionTemplate;
-import com.dayo.careround.roundservice.data.models.EmergencyEpisode;
 import com.dayo.careround.roundservice.data.models.OutboxEvent;
 import com.dayo.careround.roundservice.data.models.Round;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
@@ -72,17 +71,34 @@ public class RoundPatientReviewService {
      * care-task-service has answered, so a discharge that closed it meanwhile is seen and never undone.
      */
     public void acknowledgeTasks(UUID reviewId) {
+        acknowledgeTasks(reviewId, null);
+    }
+
+    /**
+     * As above for the given tasks only (null = all pending). Acknowledgements add up over several calls, and
+     * tasksAcknowledged becomes true once every pending task is covered.
+     */
+    public void acknowledgeTasks(UUID reviewId, Set<UUID> taskIds) {
         UUID patientId = reviewRepository.findPatientIdById(reviewId)
                 .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
         Set<UUID> pending = new HashSet<>(careTaskQueryClient.getPendingTaskIds(patientId));
+        if (taskIds != null) {
+            Set<UUID> notPending = new HashSet<>(taskIds);
+            notPending.removeAll(pending);
+            if (!notPending.isEmpty()) {
+                throw new ReviewNotResolvableException("Not pending for this patient, reload the tasks: " + notPending);
+            }
+        }
 
         transactionTemplate.executeWithoutResult(tx -> {
             RoundPatientReview review = lockOrThrow(reviewId);
             if (review.getState() != RoundPatientReviewState.PENDING && review.getState() != RoundPatientReviewState.SUSPENDED) {
                 throw new ReviewNotResolvableException("Only an open review can be acknowledged — current state: " + review.getState());
             }
-            review.setAcknowledgedTaskIds(pending);
-            review.setTasksAcknowledged(true);
+            Set<UUID> acknowledged = taskIds == null ? pending : new HashSet<>(review.getAcknowledgedTaskIds());
+            if (taskIds != null) acknowledged.addAll(taskIds);
+            review.setAcknowledgedTaskIds(acknowledged);
+            review.setTasksAcknowledged(acknowledged.containsAll(pending));
             reviewRepository.save(review);
         });
     }
@@ -286,7 +302,8 @@ public class RoundPatientReviewService {
                 review.getId(), review.getRoundId(), review.getPatientId(),
                 review.getState(), review.isTasksAcknowledged(), review.getClinicalNoteId(),
                 review.getStatusSummary(), review.getResolvedByDoctorId(), review.getReviewedAt(),
-                roundRepository.findById(review.getRoundId()).map(Round::getPublicId).orElse(null)
+                roundRepository.findById(review.getRoundId()).map(Round::getPublicId).orElse(null),
+                Set.copyOf(review.getAcknowledgedTaskIds())
         );
     }
 
