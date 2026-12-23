@@ -170,6 +170,9 @@ class OutboxDeliveryTest {
         var query = java.util.Arrays.stream(OutboxEventRepository.class.getDeclaredMethods()).filter(m -> m.getName().equals("findDue")).findFirst()
                 .orElseThrow().getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
         assertThat(query).contains("not in :held").endsWith("order by e.nextRetryAt, e.createdAt");
+        var emergencies = java.util.Arrays.stream(OutboxEventRepository.class.getDeclaredMethods()).filter(m -> m.getName().equals("findDueOfType")).findFirst()
+                .orElseThrow().getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
+        assertThat(emergencies).endsWith("order by e.attempts, e.createdAt");
     }
 
     @Test

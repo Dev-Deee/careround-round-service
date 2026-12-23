@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.data.repositories.EmergencyEpisodeRepository;
 import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
 import com.dayo.careround.roundservice.exception.PatientDischargedException;
 import com.dayo.careround.roundservice.data.models.Round;
@@ -46,6 +47,7 @@ public class RoundService {
     private final RoundPatientReviewRepository reviewRepository;
     private final PatientVerificationClient patientVerificationClient;
     private final WardVerificationClient wardVerificationClient;
+    private final EmergencyEpisodeRepository emergencyEpisodeRepository;
 
     @Transactional
     public RoundResponse create(CreateRoundRequest request, UUID callerId, String callerRole) {
@@ -74,11 +76,15 @@ public class RoundService {
         round.setStartedAt(Instant.now()); // rounds start IN_PROGRESS; there is no separate start step
         roundRepository.save(round);
 
+        // Sorted, so that two rounds with the same patients cannot deadlock. Taken after every call to another service.
+        included.stream().distinct().sorted().forEach(emergencyEpisodeRepository::lockPatient);
         for (UUID patientId : included) {
             RoundPatientReview review = new RoundPatientReview();
             review.setRoundId(round.getId());
             review.setPatientId(patientId);
-            review.setState(RoundPatientReviewState.PENDING);
+            // FR-3.2: a patient in an emergency joins the round SUSPENDED; stabilizing opens the review.
+            review.setState(emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(patientId)
+                    ? RoundPatientReviewState.SUSPENDED : RoundPatientReviewState.PENDING);
             reviewRepository.save(review);
         }
 

@@ -128,6 +128,7 @@ class DischargedPatientRefusalTest {
         active.setPatientId(patient);
         active.setDeclaredBy(doctor);
         when(episodes.findById(active.getId())).thenReturn(Optional.of(active));
+        when(episodes.findPatientIdById(active.getId())).thenReturn(Optional.of(active.getPatientId()));
 
         assertThat(emergencies(discharged).resolve(active.getId(), doctor).resolvedAt()).isNotNull();
 
@@ -161,7 +162,7 @@ class DischargedPatientRefusalTest {
         WardVerificationClient wards = mock(WardVerificationClient.class);
         when(wards.wardExists(any())).thenReturn(true);
         when(rounds.save(any())).thenAnswer(i -> { ((com.dayo.careround.roundservice.data.models.Round) i.getArgument(0)).setId(UUID.randomUUID()); return i.getArgument(0); });
-        return new RoundService(rounds, reviews, patients, wards);
+        return new RoundService(rounds, reviews, patients, wards, mock(EmergencyEpisodeRepository.class));
     }
 
     @Test
