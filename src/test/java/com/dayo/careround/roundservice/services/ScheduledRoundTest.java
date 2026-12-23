@@ -300,8 +300,10 @@ class ScheduledRoundTest {
 
     @Test
     void startingIsNotTransactionalItself() throws Exception { // the annotation would open the transaction before the call
-        assertThat(RoundLifecycleService.class.getMethod("startRound", UUID.class, UUID.class, String.class)
-                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isFalse();
-        assertThat(RoundLifecycleService.class.isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isFalse();
+        var start = RoundLifecycleService.class.getMethod("startRound", UUID.class, UUID.class, String.class);
+        for (var annotation : List.of(org.springframework.transaction.annotation.Transactional.class, jakarta.transaction.Transactional.class)) {
+            assertThat(start.isAnnotationPresent(annotation)).isFalse();
+            assertThat(RoundLifecycleService.class.isAnnotationPresent(annotation)).isFalse();
+        }
     }
 }
