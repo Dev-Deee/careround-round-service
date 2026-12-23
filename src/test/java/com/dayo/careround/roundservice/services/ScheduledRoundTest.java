@@ -105,7 +105,7 @@ class ScheduledRoundTest {
             var v = factory.getValidator();
             assertThat(v.validate(new CreateRoundRequest(UUID.randomUUID(), List.of(), Instant.now().minusSeconds(1)))).hasSize(1);
             assertThat(v.validate(new AcknowledgeTasksRequest(Set.of()))).hasSize(1);
-            assertThat(v.validate(new AcknowledgeTasksRequest(null))).isEmpty();
+            assertThat(v.validate(new AcknowledgeTasksRequest(null))).hasSize(1);
         }
     }
 
@@ -153,7 +153,7 @@ class ScheduledRoundTest {
     void nothingIsAcknowledgedOrResolvedBeforeTheStart() {
         assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId())).isInstanceOf(ReviewNotResolvableException.class);
         assertThatThrownBy(() -> reviewService.resolve(review.getId(), caller, mock(ResolveReviewRequest.class)))
-                .isInstanceOf(ReviewNotResolvableException.class).hasMessageContaining("not started");
+                .isInstanceOf(ReviewNotResolvableException.class).hasMessageContaining("was not started");
         verify(reviews, never()).save(any());
         start("DOCTOR");
         reviewService.acknowledgeTasks(review.getId());
@@ -203,7 +203,7 @@ class ScheduledRoundTest {
         assertThat(round.getStatus()).isEqualTo(RoundStatus.COMPLETED);
         assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId())).isInstanceOf(ReviewNotResolvableException.class);
         assertThatThrownBy(() -> reviewService.resolve(review.getId(), caller, mock(ResolveReviewRequest.class)))
-                .isInstanceOf(ReviewNotResolvableException.class).hasMessageContaining("not started");
+                .isInstanceOf(ReviewNotResolvableException.class).hasMessageContaining("was not started");
     }
 
     @Test

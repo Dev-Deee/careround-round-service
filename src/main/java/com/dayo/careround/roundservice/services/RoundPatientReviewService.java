@@ -300,7 +300,7 @@ public class RoundPatientReviewService {
     // does if the round is cancelled first.
     private void requireStarted(RoundPatientReview review) {
         if (roundRepository.neverStarted(review.getRoundId())) {
-            throw new ReviewNotResolvableException("This round has not started yet");
+            throw new ReviewNotResolvableException("This round was not started");
         }
     }
 
