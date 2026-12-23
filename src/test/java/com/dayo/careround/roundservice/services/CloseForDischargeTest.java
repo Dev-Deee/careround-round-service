@@ -124,4 +124,36 @@ class CloseForDischargeTest {
         assertThat(PatientDischargedConsumer.patientIdOf(json.readTree("{\"patientPublicId\":\"" + patient + "\"}"), "k"))
                 .isEqualTo(patient);
     }
+
+    // A discharge locks the review, then the round. Everything else must write its reviews before it locks the round.
+
+    @Test
+    void resolveWritesTheReviewBeforeItLocksTheRound() {
+        UUID r1 = UUID.randomUUID();
+        round(r1).setConductedBy(UUID.randomUUID());
+        RoundPatientReview review = review(r1, patient, RoundPatientReviewState.PENDING);
+        review.setTasksAcknowledged(true);
+        review.setClinicalNoteId(UUID.randomUUID());
+        when(reviews.findById(review.getId())).thenReturn(Optional.of(review));
+        when(reviews.findByRoundId(r1)).thenReturn(List.of(review));
+
+        service.resolve(review.getId(), UUID.randomUUID(), new com.dayo.careround.roundservice.dto.request.ResolveReviewRequest("Stable"));
+
+        var order = inOrder(reviews, rounds);
+        order.verify(reviews).saveAndFlush(review);
+        order.verify(rounds).findForUpdateById(r1);
+    }
+
+    @Test
+    void carryForwardWritesTheReviewAndLeavesTheRoundToEndRound() {
+        UUID r1 = UUID.randomUUID();
+        RoundPatientReview review = review(r1, patient, RoundPatientReviewState.SUSPENDED);
+        when(reviews.findById(review.getId())).thenReturn(Optional.of(review));
+
+        service.carryForward(review.getId(), UUID.randomUUID());
+
+        assertThat(review.getState()).isEqualTo(RoundPatientReviewState.CARRIED_FORWARD);
+        verify(reviews).saveAndFlush(review);
+        verify(rounds, never()).findForUpdateById(any());
+    }
 }
