@@ -1,6 +1,7 @@
 package com.dayo.careround.roundservice.services;
 
 import com.dayo.careround.roundservice.TestPatients;
+import com.dayo.careround.roundservice.TestTransactions;
 import com.dayo.careround.roundservice.data.models.Note;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
 import com.dayo.careround.roundservice.data.models.enums.NoteContext;
@@ -14,6 +15,7 @@ import com.dayo.careround.roundservice.data.repositories.RoundPatientReviewRepos
 import com.dayo.careround.roundservice.data.repositories.RoundRepository;
 import com.dayo.careround.roundservice.dto.request.ResolveReviewRequest;
 import com.dayo.careround.roundservice.exception.NoteReviewMismatchException;
+import com.dayo.careround.roundservice.exception.PatientServiceUnavailableException;
 import com.dayo.careround.roundservice.exception.ReviewNotResolvableException;
 import com.dayo.careround.roundservice.grpc.CareTaskQueryClient;
 import com.dayo.careround.roundservice.grpc.PatientVerificationClient;
@@ -41,7 +43,7 @@ class ReviewClosedByDischargeTest {
     private final NoteRepository notes = mock(NoteRepository.class);
     private final PatientVerificationClient patients = mock(PatientVerificationClient.class);
     private final RoundPatientReviewService service = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
-            roundService, mock(RoundRepository.class), outbox, new ObjectMapper(), careTasks, patients);
+            roundService, mock(RoundRepository.class), outbox, new ObjectMapper(), careTasks, patients, TestTransactions.direct());
     private final NoteService noteService = new NoteService(notes, mock(NoteAddendumRepository.class), service, mock(RoundRepository.class),
             TestPatients.admitted(), mock(EmergencyEpisodeRepository.class));
 
@@ -189,14 +191,31 @@ class ReviewClosedByDischargeTest {
     }
 
     @Test
-    void resolvingGoesAheadWhenPatientServiceIsDown() {
+    void resolvingIsRefusedWhenPatientServiceCannotAnswer() {
         RoundPatientReview r = review(RoundPatientReviewState.PENDING);
         r.setTasksAcknowledged(true);
         r.setClinicalNoteId(UUID.randomUUID());
         when(patients.lookup(r.getPatientId())).thenThrow(new StatusRuntimeException(Status.UNAVAILABLE));
 
+        assertThatThrownBy(() -> service.resolve(r.getId(), UUID.randomUUID(), new ResolveReviewRequest("Stable")))
+                .isInstanceOf(PatientServiceUnavailableException.class);
+
+        assertThat(r.getState()).isEqualTo(RoundPatientReviewState.PENDING);
+        verifyNoInteractions(outbox);
+    }
+
+    @Test
+    void theDischargeCheckIsTheLastCallBeforeTheLock() {
+        RoundPatientReview r = review(RoundPatientReviewState.PENDING);
+        r.setTasksAcknowledged(true);
+        r.setClinicalNoteId(UUID.randomUUID());
+
         service.resolve(r.getId(), UUID.randomUUID(), new ResolveReviewRequest("Stable"));
 
         assertThat(r.getState()).isEqualTo(RoundPatientReviewState.RESOLVED);
+        var order = inOrder(careTasks, patients, reviews);
+        order.verify(careTasks).getPendingTaskIds(r.getPatientId());
+        order.verify(patients).lookup(r.getPatientId());
+        order.verify(reviews).findForUpdateById(r.getId());
     }
 }

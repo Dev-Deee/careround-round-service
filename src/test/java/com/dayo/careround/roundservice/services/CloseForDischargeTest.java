@@ -34,7 +34,7 @@ class CloseForDischargeTest {
             mock(WardVerificationClient.class)));
     private final RoundPatientReviewService service = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
             roundService, rounds, outbox, new ObjectMapper(), mock(CareTaskQueryClient.class),
-            com.dayo.careround.roundservice.TestPatients.admitted());
+            com.dayo.careround.roundservice.TestPatients.admitted(), com.dayo.careround.roundservice.TestTransactions.direct());
     private final UUID patient = UUID.randomUUID();
 
     private RoundPatientReview review(UUID roundId, UUID patientId, RoundPatientReviewState state) {
@@ -52,6 +52,7 @@ class CloseForDischargeTest {
         r.setWardId(UUID.randomUUID());
         r.setStatus(RoundStatus.IN_PROGRESS);
         when(rounds.findById(id)).thenReturn(Optional.of(r));
+        when(rounds.existsById(id)).thenReturn(true);
         when(rounds.findForUpdateById(id)).thenReturn(Optional.of(r));
         return r;
     }
@@ -103,6 +104,33 @@ class CloseForDischargeTest {
         service.closeForDischarge(patient);
 
         assertThat(round.getStatus()).isEqualTo(RoundStatus.IN_PROGRESS);
+    }
+
+    @Test
+    void aReviewInARoundAlreadyEndedIsClosedAndTheRoundIsUntouched() {
+        UUID id = UUID.randomUUID();
+        Round ended = round(id);
+        java.time.Instant at = java.time.Instant.parse("2026-12-23T08:00:00Z");
+        ended.setStatus(RoundStatus.COMPLETED);
+        ended.setEndedAt(at);
+        RoundPatientReview left = review(id, patient, RoundPatientReviewState.PENDING);
+        when(reviews.lockOpenByPatientId(eq(patient), anyCollection())).thenReturn(List.of(left));
+
+        assertThat(service.closeForDischarge(patient)).isEqualTo(1);
+
+        assertThat(left.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
+        assertThat(ended.getEndedAt()).isEqualTo(at);
+        verify(rounds, never()).save(any());
+    }
+
+    @Test
+    void aReviewWithoutARoundDoesNotStopTheDischarge() {
+        RoundPatientReview orphan = review(UUID.randomUUID(), patient, RoundPatientReviewState.PENDING);
+        when(reviews.lockOpenByPatientId(eq(patient), anyCollection())).thenReturn(List.of(orphan));
+
+        assertThat(service.closeForDischarge(patient)).isEqualTo(1);
+
+        assertThat(orphan.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
     }
 
     @Test

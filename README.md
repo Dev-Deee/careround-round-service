@@ -18,8 +18,8 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   none; their `createdAt` stands in.
 - **Discharged patients (Phase 10d):** patient-service is asked first. New rounds leave them out (`excludedPatientIds` in
   the response; 409 if nobody is left). New notes → 409, except EMERGENCY notes while an emergency is active. New
-  emergencies → 409. Resolving a review → 409, also in the seconds before the discharge event has closed it. If
-  patient-service does not answer, notes, emergencies and resolves are accepted and a WARN line says the check
+  emergencies → 409. Resolving a review → 409, also in the seconds before the discharge event has closed it
+  (503 if patient-service does not answer). If patient-service does not answer, notes and emergencies are accepted and a WARN line says the check
   was skipped. Always allowed: addenda, committing a draft begun before the discharge, stabilizing an emergency.
 - **Reviews and locks:** every write locks its reviews first (id order), then the round, and reads them only then, never
   holding a lock during a gRPC call. A finished review cannot be acknowledged or resolved (409); a draft committed against

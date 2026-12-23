@@ -1,5 +1,8 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.exception.PatientServiceUnavailableException;
+import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.dayo.careround.roundservice.data.models.EmergencyEpisode;
 import com.dayo.careround.roundservice.data.models.OutboxEvent;
 import com.dayo.careround.roundservice.data.models.Round;
@@ -49,6 +52,7 @@ public class RoundPatientReviewService {
     private final ObjectMapper objectMapper;
     private final CareTaskQueryClient careTaskQueryClient;
     private final PatientVerificationClient patientVerificationClient;
+    private final TransactionTemplate transactionTemplate;
     public List<RoundPatientReviewResponse> getByRoundPublicId(UUID roundPublicId) {
         Round round = roundRepository.findByPublicId(roundPublicId)
                 .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
@@ -67,19 +71,20 @@ public class RoundPatientReviewService {
      * not covered and block resolve until tasks are acknowledged again. The review is locked and read only after
      * care-task-service has answered, so a discharge that closed it meanwhile is seen and never undone.
      */
-    @Transactional
     public void acknowledgeTasks(UUID reviewId) {
         UUID patientId = reviewRepository.findPatientIdById(reviewId)
                 .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
         Set<UUID> pending = new HashSet<>(careTaskQueryClient.getPendingTaskIds(patientId));
 
-        RoundPatientReview review = lockOrThrow(reviewId);
-        if (review.getState() != RoundPatientReviewState.PENDING && review.getState() != RoundPatientReviewState.SUSPENDED) {
-            throw new ReviewNotResolvableException("Only an open review can be acknowledged — current state: " + review.getState());
-        }
-        review.setAcknowledgedTaskIds(pending);
-        review.setTasksAcknowledged(true);
-        reviewRepository.save(review);
+        transactionTemplate.executeWithoutResult(tx -> {
+            RoundPatientReview review = lockOrThrow(reviewId);
+            if (review.getState() != RoundPatientReviewState.PENDING && review.getState() != RoundPatientReviewState.SUSPENDED) {
+                throw new ReviewNotResolvableException("Only an open review can be acknowledged — current state: " + review.getState());
+            }
+            review.setAcknowledgedTaskIds(pending);
+            review.setTasksAcknowledged(true);
+            reviewRepository.save(review);
+        });
     }
 
     // Called when a note is committed with ?reviewId: the note must be this review's patient's ROUND note, and the
@@ -112,15 +117,17 @@ public class RoundPatientReviewService {
      * Note commitment itself is verified by the caller (NoteService) before this is invoked —
      * this method assumes clinicalNoteId already points to a COMMITTED note.
      * The review is locked and read only after care-task-service has answered: a discharge that closed it meanwhile
-     * wins (409, no PATIENT_REVIEW_COMPLETED).
+     * wins (409, no PATIENT_REVIEW_COMPLETED). No transaction, and so no database connection, is open during the calls.
      */
-    @Transactional
     public RoundPatientReviewResponse resolve(UUID reviewId, UUID doctorId, ResolveReviewRequest request) {
         UUID patientId = reviewRepository.findPatientIdById(reviewId)
                 .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
-        requireNotDischarged(patientId);
         Set<UUID> unacknowledged = new HashSet<>(careTaskQueryClient.getPendingTaskIds(patientId));
+        requireNotDischarged(patientId); // the last call before the lock, so its answer is as fresh as it can be
+        return transactionTemplate.execute(tx -> resolveLocked(reviewId, doctorId, request, unacknowledged));
+    }
 
+    private RoundPatientReviewResponse resolveLocked(UUID reviewId, UUID doctorId, ResolveReviewRequest request, Set<UUID> unacknowledged) {
         RoundPatientReview review = lockOrThrow(reviewId);
         if (review.getState() != RoundPatientReviewState.PENDING) {
             throw new ReviewNotResolvableException(
@@ -197,7 +204,11 @@ public class RoundPatientReviewService {
             reviewRepository.saveAndFlush(review);
             rounds.add(review.getRoundId());
         }
-        rounds.forEach(roundService::recheckCompletion);
+        for (UUID roundId : rounds) {
+            // A review whose round row is missing must not stop the patient's other reviews from closing.
+            if (roundRepository.existsById(roundId)) roundService.recheckCompletion(roundId);
+            else log.error("Review(s) of patient {} closed, but their round {} does not exist", patientId, roundId);
+        }
         return open.size();
     }
 
@@ -225,16 +236,18 @@ public class RoundPatientReviewService {
         reviewRepository.save(freshReview);
     }
 
-    // The discharge event takes a few seconds to close the review; until then patient-service already knows. If it does
-    // not answer, the resolve goes ahead: the event still closes whatever is open.
+    // The discharge event takes a few seconds to close the review; until then patient-service already knows. Without its
+    // answer the review is not resolved (503): the family could be told about a review of a patient who has left.
     private void requireNotDischarged(UUID patientId) {
+        PatientExistsResponse patient;
         try {
-            if (PatientVerificationClient.isDischarged(patientVerificationClient.lookup(patientId))) {
-                throw new ReviewNotResolvableException("The patient has been discharged: this review can no longer be resolved");
-            }
+            patient = patientVerificationClient.lookup(patientId);
         } catch (StatusRuntimeException e) {
-            log.warn("Review for patient {} resolved WITHOUT the discharge check: patient-service did not answer ({})",
-                    patientId, e.getStatus().getCode());
+            throw new PatientServiceUnavailableException("Could not check whether the patient has been discharged (patient-service: "
+                    + e.getStatus().getCode() + ")", e);
+        }
+        if (PatientVerificationClient.isDischarged(patient)) {
+            throw new ReviewNotResolvableException("The patient has been discharged: this review can no longer be resolved");
         }
     }
 

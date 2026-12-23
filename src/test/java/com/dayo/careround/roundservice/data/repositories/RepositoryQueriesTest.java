@@ -37,6 +37,7 @@ class RepositoryQueriesTest {
                     .extracting(l -> l.value()).isEqualTo(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
             if (java.util.List.class.equals(m.getReturnType())) {
                 assertThat(m.getAnnotation(org.springframework.data.jpa.repository.Query.class).value()).as(m.getName()).contains("order by r.id");
+                assertThat(m.getAnnotation(org.springframework.data.jpa.repository.Query.class).value()).as(m.getName()).doesNotContain("Round o");
             }
         }
     }
