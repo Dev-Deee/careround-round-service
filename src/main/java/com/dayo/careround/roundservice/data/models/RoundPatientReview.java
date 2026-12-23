@@ -35,8 +35,11 @@ public class RoundPatientReview {
     // Resolve is blocked while any currently pending task is missing from this set.
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "round_patient_review_acknowledged_tasks", joinColumns = @JoinColumn(name = "review_id"))
-    @Column(name = "care_task_id", nullable = false)
-    private Set<UUID> acknowledgedTaskIds = new HashSet<>();
+    private Set<TaskAcknowledgement> taskAcknowledgements = new HashSet<>();
+
+    public Set<UUID> acknowledgedTaskIds() {
+        return taskAcknowledgements.stream().map(TaskAcknowledgement::getCareTaskId).collect(java.util.stream.Collectors.toSet());
+    }
 
     @Column
     private UUID clinicalNoteId;

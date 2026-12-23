@@ -6,6 +6,5 @@ import jakarta.validation.constraints.NotNull;
 import java.util.Set;
 import java.util.UUID;
 
-// Optional body: without one, every pending task is acknowledged. A body must name tasks, so that an empty selection or a
-// misspelled field is never taken for "all of them".
+// Every task is named: the server never expands "all", so nobody acknowledges a task they were not shown.
 public record AcknowledgeTasksRequest(@NotEmpty Set<@NotNull UUID> taskIds) {}

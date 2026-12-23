@@ -151,12 +151,14 @@ class ScheduledRoundTest {
 
     @Test
     void nothingIsAcknowledgedOrResolvedBeforeTheStart() {
-        assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId())).isInstanceOf(ReviewNotResolvableException.class);
+        assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId(), Set.of(UUID.randomUUID()), caller)).isInstanceOf(ReviewNotResolvableException.class);
         assertThatThrownBy(() -> reviewService.resolve(review.getId(), caller, mock(ResolveReviewRequest.class)))
                 .isInstanceOf(ReviewNotResolvableException.class).hasMessageContaining("was not started");
         verify(reviews, never()).save(any());
         start("DOCTOR");
-        reviewService.acknowledgeTasks(review.getId());
+        UUID task = UUID.randomUUID();
+        when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(task));
+        reviewService.acknowledgeTasks(review.getId(), Set.of(task), caller);
         assertThat(review.isTasksAcknowledged()).isTrue();
     }
 
@@ -178,12 +180,12 @@ class ScheduledRoundTest {
         begun();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a, b));
-        reviewService.acknowledgeTasks(review.getId(), Set.of(a));
+        reviewService.acknowledgeTasks(review.getId(), Set.of(a), caller);
         assertThat(review.isTasksAcknowledged()).isFalse();
-        assertThat(review.getAcknowledgedTaskIds()).containsExactly(a);
-        reviewService.acknowledgeTasks(review.getId(), Set.of(b));
+        assertThat(review.acknowledgedTaskIds()).containsExactly(a);
+        reviewService.acknowledgeTasks(review.getId(), Set.of(b), caller);
         assertThat(review.isTasksAcknowledged()).isTrue();
-        assertThat(review.getAcknowledgedTaskIds()).containsExactlyInAnyOrder(a, b);
+        assertThat(review.acknowledgedTaskIds()).containsExactlyInAnyOrder(a, b);
     }
 
     @Test
@@ -191,9 +193,9 @@ class ScheduledRoundTest {
         begun();
         UUID a = UUID.randomUUID();
         when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a));
-        assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId(), Set.of(a, UUID.randomUUID())))
+        assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId(), Set.of(a, UUID.randomUUID()), caller))
                 .isInstanceOf(ReviewNotResolvableException.class);
-        assertThat(review.getAcknowledgedTaskIds()).isEmpty();
+        assertThat(review.acknowledgedTaskIds()).isEmpty();
     }
 
     @Test
@@ -201,7 +203,7 @@ class ScheduledRoundTest {
         when(charge.isActiveChargeNurse(any(), any())).thenReturn(true);
         lifecycle.endRound(round.getPublicId(), caller, "NURSE");
         assertThat(round.getStatus()).isEqualTo(RoundStatus.COMPLETED);
-        assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId())).isInstanceOf(ReviewNotResolvableException.class);
+        assertThatThrownBy(() -> reviewService.acknowledgeTasks(review.getId(), Set.of(UUID.randomUUID()), caller)).isInstanceOf(ReviewNotResolvableException.class);
         assertThatThrownBy(() -> reviewService.resolve(review.getId(), caller, mock(ResolveReviewRequest.class)))
                 .isInstanceOf(ReviewNotResolvableException.class).hasMessageContaining("was not started");
     }
@@ -211,7 +213,7 @@ class ScheduledRoundTest {
         begun();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a, b));
-        reviewService.acknowledgeTasks(review.getId(), Set.of(a));
+        reviewService.acknowledgeTasks(review.getId(), Set.of(a), caller);
         review.setClinicalNoteId(UUID.randomUUID());
         ResolveReviewRequest request = mock(ResolveReviewRequest.class);
         when(careTasks.getPendingTaskIds(review.getPatientId())).thenAnswer(i -> new java.util.HashSet<>(Set.of(a, b)));
@@ -240,5 +242,42 @@ class ScheduledRoundTest {
         order.verify(reviews).lockOpenByPatientId(any(), any());
         order.verify(episodes).saveAndFlush(episode);
         order.verify(reviews).lockByPatientIdAndState(review.getPatientId(), RoundPatientReviewState.SUSPENDED);
+    }
+
+    @Test
+    void aRepeatKeepsTheFirstPersonAndTimeEvenAfterTheTaskWasCompleted() {
+        begun();
+        UUID a = UUID.randomUUID();
+        when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a));
+        reviewService.acknowledgeTasks(review.getId(), Set.of(a), caller);
+        var first = review.getTaskAcknowledgements().iterator().next();
+        assertThat(first.getAcknowledgedBy()).isEqualTo(caller);
+        assertThat(first.getAcknowledgedAt()).isNotNull();
+        when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of());
+        reviewService.acknowledgeTasks(review.getId(), Set.of(a), UUID.randomUUID());
+        assertThat(review.getTaskAcknowledgements()).containsExactly(first);
+        assertThat(review.getTaskAcknowledgements().iterator().next().getAcknowledgedBy()).isEqualTo(caller);
+    }
+
+    @Test
+    void withNothingPendingNoAcknowledgementIsNeeded() {
+        begun();
+        review.setClinicalNoteId(UUID.randomUUID());
+        when(careTasks.getPendingTaskIds(review.getPatientId())).thenAnswer(i -> new java.util.HashSet<UUID>());
+        reviewService.resolve(review.getId(), caller, mock(ResolveReviewRequest.class));
+        assertThat(review.getState()).isEqualTo(RoundPatientReviewState.RESOLVED);
+    }
+
+    @Test
+    void theTaskPathOfTheRoundReachesThePatientsReview() {
+        begun();
+        UUID a = UUID.randomUUID();
+        when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a));
+        when(rounds.findByPublicId(round.getPublicId())).thenReturn(Optional.of(round));
+        when(reviews.findByRoundIdAndPatientId(round.getId(), review.getPatientId())).thenReturn(Optional.of(review));
+        reviewService.acknowledgeTask(round.getPublicId(), review.getPatientId(), a, caller);
+        assertThat(review.acknowledgedTaskIds()).containsExactly(a);
+        assertThatThrownBy(() -> reviewService.acknowledgeTask(round.getPublicId(), UUID.randomUUID(), a, caller))
+                .isInstanceOf(com.dayo.careround.roundservice.exception.ReviewNotFoundException.class);
     }
 }

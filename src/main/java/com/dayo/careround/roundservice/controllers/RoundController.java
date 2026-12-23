@@ -86,6 +86,15 @@ public class RoundController {
         return ResponseEntity.ok(roundService.getByPublicId(publicId));
     }
 
+    // PRD section 10: one task, named in the path. The same as acknowledging it on the patient's review.
+    @PostMapping("/{publicId}/patients/{patientId}/tasks/{taskId}/acknowledge")
+    @PreAuthorize("hasRole('DOCTOR') or hasRole('NURSE')")
+    public ResponseEntity<Void> acknowledgeTask(@PathVariable UUID publicId, @PathVariable UUID patientId, @PathVariable UUID taskId,
+                                                @AuthenticationPrincipal CareRoundPrincipal principal) {
+        reviewService.acknowledgeTask(publicId, patientId, taskId, principal.userId());
+        return ResponseEntity.noContent().build();
+    }
+
     // Starts a round created with scheduledFor. Doctor, or the ward's active charge nurse.
     @PostMapping("/{publicId}/start")
     public ResponseEntity<RoundResponse> startRound(
