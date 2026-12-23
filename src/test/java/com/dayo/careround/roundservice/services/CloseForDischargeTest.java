@@ -115,6 +115,7 @@ class CloseForDischargeTest {
         ended.setEndedAt(at);
         RoundPatientReview left = review(id, patient, RoundPatientReviewState.PENDING);
         when(reviews.lockOpenByPatientId(eq(patient), anyCollection())).thenReturn(List.of(left));
+        when(reviews.findByRoundId(id)).thenReturn(List.of(left));
 
         assertThat(service.closeForDischarge(patient)).isEqualTo(1);
 

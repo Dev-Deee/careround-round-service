@@ -1,7 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
 import com.dayo.careround.roundservice.TestPatients;
-import com.dayo.careround.roundservice.TestTransactions;
 import com.dayo.careround.roundservice.data.models.Note;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
 import com.dayo.careround.roundservice.data.models.enums.NoteContext;
@@ -23,6 +22,7 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.util.Optional;
 import java.util.Set;
@@ -42,8 +42,10 @@ class ReviewClosedByDischargeTest {
     private final RoundService roundService = mock(RoundService.class);
     private final NoteRepository notes = mock(NoteRepository.class);
     private final PatientVerificationClient patients = mock(PatientVerificationClient.class);
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private final RoundPatientReviewService service = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
-            roundService, mock(RoundRepository.class), outbox, new ObjectMapper(), careTasks, patients, TestTransactions.direct());
+            roundService, mock(RoundRepository.class), outbox, new ObjectMapper(), careTasks, patients,
+            new org.springframework.transaction.support.TransactionTemplate(transactions));
     private final NoteService noteService = new NoteService(notes, mock(NoteAddendumRepository.class), service, mock(RoundRepository.class),
             TestPatients.admitted(), mock(EmergencyEpisodeRepository.class));
 
@@ -217,5 +219,52 @@ class ReviewClosedByDischargeTest {
         order.verify(careTasks).getPendingTaskIds(r.getPatientId());
         order.verify(patients).lookup(r.getPatientId());
         order.verify(reviews).findForUpdateById(r.getId());
+    }
+
+    @Test
+    void theTransactionOpensOnlyAfterTheCallsAndHoldsTheLockTheWriteAndTheEvent() {
+        RoundPatientReview r = review(RoundPatientReviewState.PENDING);
+
+        service.acknowledgeTasks(r.getId());
+        var ack = inOrder(careTasks, transactions, reviews);
+        ack.verify(careTasks).getPendingTaskIds(r.getPatientId());
+        ack.verify(transactions).getTransaction(any());
+        ack.verify(reviews).findForUpdateById(r.getId());
+        ack.verify(reviews).save(r);
+        ack.verify(transactions).commit(any());
+
+        clearInvocations(careTasks, transactions, reviews);
+        r.setClinicalNoteId(UUID.randomUUID());
+        r.setRoundId(UUID.randomUUID());
+        service.resolve(r.getId(), UUID.randomUUID(), new ResolveReviewRequest("Stable"));
+        var resolve = inOrder(careTasks, patients, transactions, reviews, outbox);
+        resolve.verify(careTasks).getPendingTaskIds(r.getPatientId());
+        resolve.verify(patients).lookup(r.getPatientId());
+        resolve.verify(transactions).getTransaction(any());
+        resolve.verify(reviews).findForUpdateById(r.getId());
+        resolve.verify(outbox).save(any());
+        resolve.verify(transactions).commit(any());
+    }
+
+    @Test
+    void aRefusalUnderTheLockRollsBack() {
+        RoundPatientReview r = review(RoundPatientReviewState.DISCHARGED);
+
+        assertThatThrownBy(() -> service.resolve(r.getId(), UUID.randomUUID(), new ResolveReviewRequest("Stable")))
+                .isInstanceOf(ReviewNotResolvableException.class);
+
+        verify(transactions).rollback(any());
+        verify(transactions, never()).commit(any());
+    }
+
+    @Test
+    void neitherMethodIsTransactionalItself() {
+        for (var m : RoundPatientReviewService.class.getDeclaredMethods()) {
+            if (!m.getName().equals("resolve") && !m.getName().equals("acknowledgeTasks")) continue;
+            assertThat(m.isAnnotationPresent(jakarta.transaction.Transactional.class)).as(m.getName()).isFalse();
+            assertThat(m.isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).as(m.getName()).isFalse();
+        }
+        assertThat(RoundPatientReviewService.class.isAnnotationPresent(jakarta.transaction.Transactional.class)).isFalse();
+        assertThat(RoundPatientReviewService.class.isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isFalse();
     }
 }
