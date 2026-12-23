@@ -21,6 +21,16 @@ public interface RoundPatientReviewRepository extends JpaRepository<RoundPatient
     Optional<RoundPatientReview> findByRoundIdAndPatientId(UUID roundId, UUID patientId);
     List<RoundPatientReview> findByPatientIdAndState(UUID patientId, RoundPatientReviewState state);
 
+    // Row lock for a read-check-write of one review. It must be the transaction's first load of that review: Hibernate
+    // does not refresh an entity it already holds.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from RoundPatientReview r where r.id = :id")
+    Optional<RoundPatientReview> findForUpdateById(@Param("id") UUID id);
+
+    // The id only, so that the entity is not loaded before findForUpdateById.
+    @Query("select r.patientId from RoundPatientReview r where r.id = :id")
+    Optional<UUID> findPatientIdById(@Param("id") UUID id);
+
     // Open reviews (PENDING or SUSPENDED) of the patient in rounds that have not completed, locked in id order.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""

@@ -61,25 +61,40 @@ public class RoundPatientReviewService {
 
     /**
      * Acknowledges every care task currently pending for the patient. Tasks created afterwards are
-     * not covered and block resolve until tasks are acknowledged again.
+     * not covered and block resolve until tasks are acknowledged again. The review is locked and read only after
+     * care-task-service has answered, so a discharge that closed it meanwhile is seen and never undone.
      */
     @Transactional
     public void acknowledgeTasks(UUID reviewId) {
-        RoundPatientReview review = findOrThrow(reviewId);
-        review.setAcknowledgedTaskIds(new HashSet<>(careTaskQueryClient.getPendingTaskIds(review.getPatientId())));
+        UUID patientId = reviewRepository.findPatientIdById(reviewId)
+                .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
+        Set<UUID> pending = new HashSet<>(careTaskQueryClient.getPendingTaskIds(patientId));
+
+        RoundPatientReview review = lockOrThrow(reviewId);
+        if (review.getState() == RoundPatientReviewState.DISCHARGED) {
+            throw new ReviewNotResolvableException("The patient has been discharged: this review is closed");
+        }
+        review.setAcknowledgedTaskIds(pending);
         review.setTasksAcknowledged(true);
         reviewRepository.save(review);
     }
 
     // Called when a note is committed with ?reviewId: the note must be this review's patient's ROUND note, and the
     // review must still be open. A note for patient A can no longer satisfy patient B's review.
+    // A review closed by a discharge is left alone and the note is still committed: a draft begun before the discharge
+    // must not be lost. Runs in the commit's transaction, which holds the review's row lock until it ends.
+    @Transactional
     public void attachNote(UUID reviewId, Note note) {
-        RoundPatientReview review = findOrThrow(reviewId);
+        RoundPatientReview review = lockOrThrow(reviewId);
         if (!review.getPatientId().equals(note.getPatientId())) {
             throw new NoteReviewMismatchException("This note is for a different patient than the review");
         }
         if (note.getContext() != NoteContext.ROUND) {
             throw new NoteReviewMismatchException("Only a ROUND note can satisfy a round review (this note is " + note.getContext() + ")");
+        }
+        if (review.getState() == RoundPatientReviewState.DISCHARGED) {
+            log.info("Note {} committed; review {} was closed by a discharge and is unchanged", note.getId(), reviewId);
+            return;
         }
         if (review.getState() != RoundPatientReviewState.PENDING && review.getState() != RoundPatientReviewState.SUSPENDED) {
             throw new NoteReviewMismatchException("This review is already " + review.getState());
@@ -199,6 +214,11 @@ public class RoundPatientReviewService {
         freshReview.setPatientId(review.getPatientId());
         freshReview.setState(RoundPatientReviewState.PENDING);
         reviewRepository.save(freshReview);
+    }
+
+    private RoundPatientReview lockOrThrow(UUID reviewId) {
+        return reviewRepository.findForUpdateById(reviewId)
+                .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
     }
 
     private RoundPatientReview findOrThrow(UUID reviewId) {
