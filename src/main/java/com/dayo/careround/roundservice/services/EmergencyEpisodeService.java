@@ -11,6 +11,7 @@ import com.dayo.careround.roundservice.dto.response.EmergencyEpisodeResponse;
 import com.dayo.careround.roundservice.exception.DuplicateEmergencyException;
 import com.dayo.careround.roundservice.exception.EmergencyAlreadyActiveException;
 import com.dayo.careround.roundservice.exception.EmergencyEpisodeNotFoundException;
+import com.dayo.careround.roundservice.exception.PatientDischargedException;
 import com.dayo.careround.roundservice.exception.PatientNotFoundException;
 import com.dayo.careround.roundservice.grpc.PatientVerificationClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -160,12 +161,15 @@ public class EmergencyEpisodeService {
         try {
             reply = patientVerificationClient.lookup(patientId);
         } catch (StatusRuntimeException e) {
-            log.warn("Could not verify patient {} with patient-service ({}) — declaring emergency anyway, wardId unknown",
+            log.warn("Emergency for patient {} accepted WITHOUT the discharge check: patient-service did not answer ({}); wardId unknown",
                     patientId, e.getStatus().getCode());
             return null;
         }
         if (!reply.getExists()) {
             throw new PatientNotFoundException("No patient with id " + patientId + " exists");
+        }
+        if (PatientVerificationClient.isDischarged(reply)) {
+            throw new PatientDischargedException("This patient has been discharged: a new emergency cannot be declared");
         }
         if (reply.getWardId().isEmpty()) {
             log.warn("patient-service returned no ward for patient {} — wardId unknown", patientId);

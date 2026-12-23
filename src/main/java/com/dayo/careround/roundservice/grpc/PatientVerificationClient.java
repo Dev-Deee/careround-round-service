@@ -23,6 +23,10 @@ public class PatientVerificationClient {
         return lookup(patientId).getExists();
     }
 
+    public static boolean isDischarged(PatientExistsResponse patient) {
+        return "DISCHARGED".equals(patient.getStatus());
+    }
+
     // exists plus the patient's ward_id (empty when the patient does not exist).
     public PatientExistsResponse lookup(UUID patientId) {
         PatientExistsRequest request = PatientExistsRequest.newBuilder()

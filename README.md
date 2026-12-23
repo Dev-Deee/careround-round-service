@@ -16,8 +16,16 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   other services' gRPC servers, but bound to `127.0.0.1` by default (`ROUND_GRPC_BIND_ADDRESS`).
 - **Notes** now record `committedAt` on commit (additive in `NoteResponse`). Notes committed before Phase 10c have
   none; their `createdAt` stands in.
-- **Consumes `PATIENT_DISCHARGED`** (patient-service): every PENDING or SUSPENDED review of the patient in a round
-  that has not completed becomes DISCHARGED, and each such round re-derives COMPLETED (resolved, carried-forward and
+- **Discharged patients (Phase 10d):** patient-service is asked first. New rounds leave them out (`excludedPatientIds` in
+  the response; 409 if nobody is left). New notes → 409, except EMERGENCY notes while an emergency is active. New
+  emergencies → 409. Resolving a review → 409, also in the seconds before the discharge event has closed it
+  (503 if patient-service does not answer). If patient-service does not answer, notes and emergencies are accepted and a WARN line says the check
+  was skipped. Always allowed: addenda, committing a draft begun before the discharge, stabilizing an emergency.
+- **Reviews and locks:** every write locks its reviews first (id order), then the round, and reads them only then, never
+  holding a lock during a gRPC call. A finished review cannot be acknowledged or resolved (409); a draft committed against
+  a review that a discharge closed is saved and the review is left alone.
+- **Consumes `PATIENT_DISCHARGED`** (patient-service): every PENDING or SUSPENDED review of the patient, also
+  in a round already ended (Phase 10d), becomes DISCHARGED, and each round still open re-derives COMPLETED (resolved, carried-forward and
   discharged reviews all count as done). Publishes nothing: no `PATIENT_REVIEW_COMPLETED`, so family is not notified.
   A redelivery finds nothing open. Failures are retried 1/2/4/8 s, then go to `PATIENT_DISCHARGED-dlt`; an event
   without a valid `patientPublicId` goes there at once.

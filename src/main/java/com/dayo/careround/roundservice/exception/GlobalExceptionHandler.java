@@ -31,6 +31,16 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
     }
 
+    @ExceptionHandler(PatientServiceUnavailableException.class)
+    public ResponseEntity<Map<String, Object>> handlePatientServiceUnavailable(PatientServiceUnavailableException ex) {
+        return buildResponse(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+    }
+
+    @ExceptionHandler(PatientDischargedException.class)
+    public ResponseEntity<Map<String, Object>> handlePatientDischarged(PatientDischargedException ex) {
+        return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
     @ExceptionHandler(ReviewNotResolvableException.class)
     public ResponseEntity<Map<String, Object>> handleReviewNotResolvable(ReviewNotResolvableException ex) {
         return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
