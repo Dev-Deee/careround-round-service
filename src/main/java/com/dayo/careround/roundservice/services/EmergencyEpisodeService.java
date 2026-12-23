@@ -84,7 +84,8 @@ public class EmergencyEpisodeService {
 
         episode.setResolvedAt(Instant.now());
         episode.setResolvedBy(resolvedBy);
-        emergencyEpisodeRepository.save(episode);
+        // Flushed before the reviews are read: a round starting right now either waits for this or is waited for.
+        emergencyEpisodeRepository.saveAndFlush(episode);
 
         publishEmergencyResolved(episode);
 

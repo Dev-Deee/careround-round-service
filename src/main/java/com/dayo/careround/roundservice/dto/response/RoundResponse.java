@@ -16,9 +16,10 @@ public record RoundResponse(
         Instant startedAt,
         Instant endedAt,
         ReviewCounts reviewCounts,
-        List<UUID> excludedPatientIds // on create only: requested patients left out because they are discharged
+        List<UUID> excludedPatientIds, // on create only: requested patients left out because they are discharged
+        Instant scheduledFor // null for a round that was started at once
 ) {
     public RoundResponse withExcluded(List<UUID> excluded) {
-        return new RoundResponse(publicId, wardId, status, createdBy, conductedBy, createdAt, startedAt, endedAt, reviewCounts, excluded);
+        return new RoundResponse(publicId, wardId, status, createdBy, conductedBy, createdAt, startedAt, endedAt, reviewCounts, excluded, scheduledFor);
     }
 }

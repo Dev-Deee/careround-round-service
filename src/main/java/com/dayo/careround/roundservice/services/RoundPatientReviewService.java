@@ -3,6 +3,7 @@ package com.dayo.careround.roundservice.services;
 import com.dayo.careround.roundservice.exception.PatientServiceUnavailableException;
 import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
 import org.springframework.transaction.support.TransactionTemplate;
+import com.dayo.careround.roundservice.data.models.EmergencyEpisode;
 import com.dayo.careround.roundservice.data.models.OutboxEvent;
 import com.dayo.careround.roundservice.data.models.Round;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
@@ -95,6 +96,7 @@ public class RoundPatientReviewService {
             if (review.getState() != RoundPatientReviewState.PENDING && review.getState() != RoundPatientReviewState.SUSPENDED) {
                 throw new ReviewNotResolvableException("Only an open review can be acknowledged — current state: " + review.getState());
             }
+            requireStarted(review);
             Set<UUID> acknowledged = taskIds == null ? pending : new HashSet<>(review.getAcknowledgedTaskIds());
             if (taskIds != null) acknowledged.addAll(taskIds);
             review.setAcknowledgedTaskIds(acknowledged);
@@ -123,6 +125,7 @@ public class RoundPatientReviewService {
         if (review.getState() != RoundPatientReviewState.PENDING && review.getState() != RoundPatientReviewState.SUSPENDED) {
             throw new NoteReviewMismatchException("This review is already " + review.getState());
         }
+        requireStarted(review);
         review.setClinicalNoteId(note.getId());
         reviewRepository.save(review);
     }
@@ -149,6 +152,7 @@ public class RoundPatientReviewService {
             throw new ReviewNotResolvableException(
                     "Only a PENDING review can be resolved — current state: " + review.getState());
         }
+        requireStarted(review);
         if (!review.isTasksAcknowledged()) {
             throw new ReviewNotResolvableException("Tasks must be acknowledged before resolving");
         }
@@ -190,6 +194,23 @@ public class RoundPatientReviewService {
                     review.setState(RoundPatientReviewState.SUSPENDED);
                     reviewRepository.save(review);
                 });
+    }
+
+    /**
+     * Called when a scheduled round starts, with its reviews locked: emergencies declared before the start did not touch
+     * them (suspendForEmergency skips a round that is not in progress).
+     */
+    @Transactional
+    public void suspendActiveEmergencies(List<RoundPatientReview> lockedReviews) {
+        List<RoundPatientReview> pending = lockedReviews.stream().filter(r -> r.getState() == RoundPatientReviewState.PENDING).toList();
+        if (pending.isEmpty()) return;
+        Set<UUID> inEmergency = emergencyEpisodeRepository
+                .lockActiveByPatientIds(pending.stream().map(RoundPatientReview::getPatientId).toList()).stream()
+                .map(EmergencyEpisode::getPatientId).collect(java.util.stream.Collectors.toSet());
+        pending.stream().filter(r -> inEmergency.contains(r.getPatientId())).forEach(r -> {
+            r.setState(RoundPatientReviewState.SUSPENDED);
+            reviewRepository.save(r);
+        });
     }
 
     /**
@@ -264,6 +285,14 @@ public class RoundPatientReviewService {
         }
         if (PatientVerificationClient.isDischarged(patient)) {
             throw new ReviewNotResolvableException("The patient has been discharged: this review can no longer be resolved");
+        }
+    }
+
+    // The reviews of a SCHEDULED round exist already, but the work on them begins with the round. Reads the status only:
+    // the round entity must not be loaded before it is locked.
+    private void requireStarted(RoundPatientReview review) {
+        if (roundRepository.findStatusById(review.getRoundId()).filter(s -> s == RoundStatus.SCHEDULED).isPresent()) {
+            throw new ReviewNotResolvableException("This round has not started yet");
         }
     }
 

@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.exception.RoundNotStartableException;
 import com.dayo.careround.roundservice.data.models.Round;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
 import com.dayo.careround.roundservice.data.models.enums.RoundPatientReviewState;
@@ -29,7 +30,45 @@ public class RoundLifecycleService {
     private final RoundService roundService;
 
     /**
-     * Explicitly ends a round. Any SUSPENDED review is carried forward into a
+     * Starts a SCHEDULED round: a doctor, or the ward's active charge nurse. Starting it again changes nothing. A patient
+     * with an active emergency is SUSPENDED, as if the emergency had been declared during the round.
+     */
+    @Transactional
+    public RoundResponse startRound(UUID roundPublicId, UUID callerUserId, String callerRole) {
+        RoundRepository.RoundKey key = roundRepository.findKeyByPublicId(roundPublicId)
+                .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
+        requireDoctorOrChargeNurse(key.getWardId(), callerUserId, callerRole, "start");
+
+        // Same lock order as everywhere: the reviews, then the round.
+        List<RoundPatientReview> reviews = reviewRepository.lockByRoundId(key.getId());
+        Round round = roundRepository.findForUpdateById(key.getId())
+                .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
+        if (round.getStatus() == RoundStatus.IN_PROGRESS) {
+            return roundService.toResponse(round);
+        }
+        if (round.getStatus() == RoundStatus.COMPLETED) {
+            throw new RoundNotStartableException("This round is already completed");
+        }
+        reviewService.suspendActiveEmergencies(reviews);
+        round.setStatus(RoundStatus.IN_PROGRESS);
+        round.setStartedAt(Instant.now());
+        if (round.getConductedBy() == null && "DOCTOR".equals(callerRole)) {
+            round.setConductedBy(callerUserId);
+        }
+        roundRepository.save(round);
+        return roundService.toResponse(round);
+    }
+
+    private void requireDoctorOrChargeNurse(UUID wardId, UUID callerUserId, String callerRole, String action) {
+        boolean authorized = "DOCTOR".equals(callerRole)
+                || ("NURSE".equals(callerRole) && chargeVerificationClient.isActiveChargeNurse(wardId, callerUserId));
+        if (!authorized) {
+            throw new NotAuthorizedToEndRoundException("Only a doctor or the active charge nurse for this ward may " + action + " a round");
+        }
+    }
+
+    /**
+     * Explicitly ends a round. Ending one that never started cancels it. Any SUSPENDED review is carried forward into a
      * fresh round (same ward); the current round is marked COMPLETED regardless
      * of whether every review reached a terminal state naturally.
      */
@@ -38,12 +77,7 @@ public class RoundLifecycleService {
         RoundRepository.RoundKey key = roundRepository.findKeyByPublicId(roundPublicId)
                 .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
 
-        boolean authorized = "DOCTOR".equals(callerRole)
-                || ("NURSE".equals(callerRole) && chargeVerificationClient.isActiveChargeNurse(key.getWardId(), callerUserId));
-
-        if (!authorized) {
-            throw new NotAuthorizedToEndRoundException("Only a doctor or the active charge nurse for this ward may end a round");
-        }
+        requireDoctorOrChargeNurse(key.getWardId(), callerUserId, callerRole, "end");
 
         // Locked after ward-service has answered: every review first, then the round. Both are read fresh here, so a
         // review closed by a discharge is not carried forward and a round already ended is not ended twice.

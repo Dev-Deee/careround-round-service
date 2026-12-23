@@ -41,6 +41,11 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
     }
 
+    @ExceptionHandler(RoundNotStartableException.class)
+    public ResponseEntity<Map<String, Object>> handleRoundNotStartable(RoundNotStartableException ex) {
+        return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
     @ExceptionHandler(ReviewNotResolvableException.class)
     public ResponseEntity<Map<String, Object>> handleReviewNotResolvable(ReviewNotResolvableException ex) {
         return buildResponse(HttpStatus.CONFLICT, ex.getMessage());

@@ -141,7 +141,7 @@ class DischargedPatientRefusalTest {
         when(patients.lookup(patient)).thenReturn(TestPatients.reply("DISCHARGED", null));
         when(patients.lookup(admitted)).thenReturn(TestPatients.reply("ADMITTED", UUID.randomUUID()));
 
-        var response = roundService(patients).create(new CreateRoundRequest(UUID.randomUUID(), List.of(patient, admitted)), doctor, "DOCTOR");
+        var response = roundService(patients).create(new CreateRoundRequest(UUID.randomUUID(), List.of(patient, admitted), null), doctor, "DOCTOR");
 
         ArgumentCaptor<RoundPatientReview> saved = ArgumentCaptor.forClass(RoundPatientReview.class);
         verify(reviews).save(saved.capture());
@@ -152,7 +152,7 @@ class DischargedPatientRefusalTest {
     @Test
     void aRoundWithOnlyDischargedPatientsIsRefused() {
         assertThatThrownBy(() -> roundService(TestPatients.discharged())
-                .create(new CreateRoundRequest(UUID.randomUUID(), List.of(patient)), doctor, "DOCTOR"))
+                .create(new CreateRoundRequest(UUID.randomUUID(), List.of(patient), null), doctor, "DOCTOR"))
                 .isInstanceOf(PatientDischargedException.class);
         verify(rounds, never()).save(any());
     }

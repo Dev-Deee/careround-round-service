@@ -31,6 +31,17 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   without a valid `patientPublicId` goes there at once.
 - **Postman:** `postman/` (Emergency flow). The discharge flow is in the gateway's `CareRound-Discharge` collection.
 
+## Scheduled rounds and task acknowledgement (11c)
+
+- `POST /api/v1/rounds` takes an optional `scheduledFor` (in the future): the round is `SCHEDULED` and starts only with
+  `POST /api/v1/rounds/{publicId}/start` (doctor, or the ward's active charge nurse; repeatable; `COMPLETED` → 409).
+  Nothing starts by itself at the planned time.
+- Before the start its reviews cannot be acknowledged, given a note or resolved (409). A patient discharged meanwhile is
+  closed as in any round; one with an active emergency is `SUSPENDED` at the start. `/end` cancels a round never started.
+- `POST /api/v1/reviews/{id}/acknowledge-tasks`: without a body every pending task, as before; with `{"taskIds": [...]}`
+  only those. Acknowledgements add up (`acknowledgedTaskIds`); `tasksAcknowledged` turns true once all pending tasks are
+  covered. An id that is not pending for this patient → 409, an empty list → 400.
+
 ## Read side (rounds)
 
 | Endpoint | Who | Notes |
@@ -41,8 +52,7 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 **Round fields added:** `createdBy`, `conductedBy`, `createdAt`, `startedAt`, `endedAt`, `reviewCounts`
 `{pending, suspended, resolved}` (carried-forward / discharged reviews are not counted). `conductedBy` is the
 creator if a doctor; for a nurse-created round it is the first doctor to resolve a review; a carried-forward
-round keeps the original round's doctor. `startedAt` = creation (rounds start `IN_PROGRESS`; there is no start
-endpoint). `endedAt` is set when the round becomes `COMPLETED` (ended, or every review terminal).
+round keeps the original round's doctor. `startedAt` = creation, or the start of a scheduled round. `endedAt` is set when the round becomes `COMPLETED` (ended, or every review terminal).
 
 **Ids.** Reviews add `roundPublicId`; `PATIENT_REVIEW_COMPLETED` adds `roundPublicId`. **Deprecated (kept):**
 review `roundId` and the event's `roundId` (round internal id) → use `roundPublicId`. A note's `roundId` is the

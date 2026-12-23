@@ -37,6 +37,10 @@ public class Round {
     @Column(updatable = false)
     private Instant createdAt = Instant.now();
 
+    // When a SCHEDULED round is planned for; it still starts only when someone starts it.
+    @Column(updatable = false)
+    private Instant scheduledFor;
+
     @Column
     private Instant startedAt;
 

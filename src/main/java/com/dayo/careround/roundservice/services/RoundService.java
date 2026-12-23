@@ -68,10 +68,12 @@ public class RoundService {
 
         Round round = new Round();
         round.setWardId(request.wardId());
-        round.setStatus(RoundStatus.IN_PROGRESS);
+        boolean scheduled = request.scheduledFor() != null;
+        round.setStatus(scheduled ? RoundStatus.SCHEDULED : RoundStatus.IN_PROGRESS);
+        round.setScheduledFor(request.scheduledFor());
         round.setCreatedBy(callerId);
         round.setConductedBy("DOCTOR".equals(callerRole) ? callerId : null);
-        round.setStartedAt(Instant.now()); // rounds start IN_PROGRESS; there is no separate start step
+        round.setStartedAt(scheduled ? null : Instant.now());
         roundRepository.save(round);
 
         for (UUID patientId : included) {
@@ -146,7 +148,8 @@ public class RoundService {
     private RoundResponse toResponse(Round round, ReviewCounts counts) {
         return new RoundResponse(round.getPublicId(), round.getWardId(), round.getStatus(), round.getCreatedBy(),
                 round.getConductedBy(), round.getCreatedAt(), round.getStartedAt(), round.getEndedAt(),
-                counts != null ? counts : new ReviewCounts(0, 0, 0), List.of());
+                counts != null ? counts : new ReviewCounts(0, 0, 0), List.of(),
+                round.getScheduledFor());
     }
 
     private Map<UUID, ReviewCounts> reviewCounts(List<UUID> roundIds) {

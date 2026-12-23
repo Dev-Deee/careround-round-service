@@ -86,6 +86,14 @@ public class RoundController {
         return ResponseEntity.ok(roundService.getByPublicId(publicId));
     }
 
+    // Starts a round created with scheduledFor. Doctor, or the ward's active charge nurse.
+    @PostMapping("/{publicId}/start")
+    public ResponseEntity<RoundResponse> startRound(
+            @PathVariable UUID publicId,
+            @AuthenticationPrincipal CareRoundPrincipal principal) {
+        return ResponseEntity.ok(roundLifecycleService.startRound(publicId, principal.userId(), principal.role()));
+    }
+
     @PostMapping("/{publicId}/end")
     public ResponseEntity<RoundResponse> endRound(
             @PathVariable UUID publicId,
