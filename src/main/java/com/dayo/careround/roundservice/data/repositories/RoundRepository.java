@@ -1,7 +1,11 @@
 package com.dayo.careround.roundservice.data.repositories;
 
 import com.dayo.careround.roundservice.data.models.Round;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.Optional;
@@ -9,4 +13,9 @@ import java.util.UUID;
 
 public interface RoundRepository extends JpaRepository<Round, UUID>, JpaSpecificationExecutor<Round> {
     Optional<Round> findByPublicId(UUID publicId);
+
+    // Serialises completion re-checks of one round, so two reviews closing at once cannot both miss the other.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Round r where r.id = :id")
+    Optional<Round> findForUpdateById(@Param("id") UUID id);
 }

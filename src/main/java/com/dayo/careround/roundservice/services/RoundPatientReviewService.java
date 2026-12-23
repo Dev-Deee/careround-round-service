@@ -119,7 +119,9 @@ public class RoundPatientReviewService {
         review.setStatusSummary(request.statusSummary());
         review.setResolvedByDoctorId(doctorId);
         review.setReviewedAt(Instant.now());
-        reviewRepository.save(review);
+        // Written now, before the round is locked: a discharge locks the review and then the round, so the opposite
+        // order here could deadlock with it.
+        reviewRepository.saveAndFlush(review);
         roundRepository.findById(review.getRoundId())
                 .filter(round -> round.getConductedBy() == null)
                 .ifPresent(round -> { round.setConductedBy(doctorId); roundRepository.save(round); });
@@ -157,22 +159,28 @@ public class RoundPatientReviewService {
     }
 
     /**
-     * Called when a patient is discharged before their review resolves.
+     * Called for PATIENT_DISCHARGED: every open review of the patient (PENDING or SUSPENDED, in any round that has not
+     * completed) becomes DISCHARGED, and each affected round re-derives COMPLETED. Publishes nothing: a discharge is not
+     * a review completion and must not notify family. Returns how many reviews it closed; a redelivery closes none.
      */
     @Transactional
-    public void closeForDischarge(UUID patientId) {
-        reviewRepository.findByPatientIdAndState(patientId, RoundPatientReviewState.PENDING).stream()
-                .filter(this::isInActiveRound)
-                .forEach(review -> {
-                    review.setState(RoundPatientReviewState.DISCHARGED);
-                    reviewRepository.save(review);
-                    roundService.recheckCompletion(review.getRoundId());
-                });
+    public int closeForDischarge(UUID patientId) {
+        List<RoundPatientReview> open = reviewRepository.lockOpenInUnfinishedRounds(patientId,
+                List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
+        Set<UUID> rounds = new java.util.TreeSet<>();
+        for (RoundPatientReview review : open) {
+            review.setState(RoundPatientReviewState.DISCHARGED);
+            reviewRepository.save(review);
+            rounds.add(review.getRoundId());
+        }
+        rounds.forEach(roundService::recheckCompletion);
+        return open.size();
     }
 
     /**
      * Called when a round ends while a review is still SUSPENDED — carries it forward
-     * to a fresh review in the next round, per the locked state machine.
+     * to a fresh review in the next round, per the locked state machine. The caller completes the old round itself, after
+     * every review is written (reviews before the round, the same lock order as a discharge).
      */
     @Transactional
     public void carryForward(UUID reviewId, UUID newRoundId) {
@@ -184,15 +192,13 @@ public class RoundPatientReviewService {
         }
 
         review.setState(RoundPatientReviewState.CARRIED_FORWARD);
-        reviewRepository.save(review);
+        reviewRepository.saveAndFlush(review);
 
         RoundPatientReview freshReview = new RoundPatientReview();
         freshReview.setRoundId(newRoundId);
         freshReview.setPatientId(review.getPatientId());
         freshReview.setState(RoundPatientReviewState.PENDING);
         reviewRepository.save(freshReview);
-
-        roundService.recheckCompletion(review.getRoundId());
     }
 
     private RoundPatientReview findOrThrow(UUID reviewId) {
