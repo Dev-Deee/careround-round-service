@@ -1,5 +1,7 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
+import com.dayo.careround.roundservice.exception.PatientDischargedException;
 import com.dayo.careround.roundservice.data.models.Round;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
 import com.dayo.careround.roundservice.data.models.enums.RoundPatientReviewState;
@@ -50,10 +52,18 @@ public class RoundService {
         if (!wardVerificationClient.wardExists(request.wardId())) {
             throw new WardNotFoundException("No ward with that id");
         }
+        // Discharged patients are left out rather than failing the round for everyone else.
+        List<UUID> included = new ArrayList<>();
+        List<UUID> excluded = new ArrayList<>();
         for (UUID patientId : request.patientIds()) {
-            if (!patientVerificationClient.patientExists(patientId)) {
+            PatientExistsResponse patient = patientVerificationClient.lookup(patientId);
+            if (!patient.getExists()) {
                 throw new PatientNotFoundException("No patient with id " + patientId + " exists");
             }
+            (PatientVerificationClient.isDischarged(patient) ? excluded : included).add(patientId);
+        }
+        if (included.isEmpty() && !excluded.isEmpty()) {
+            throw new PatientDischargedException("Every patient listed has been discharged");
         }
 
         Round round = new Round();
@@ -64,7 +74,7 @@ public class RoundService {
         round.setStartedAt(Instant.now()); // rounds start IN_PROGRESS; there is no separate start step
         roundRepository.save(round);
 
-        for (UUID patientId : request.patientIds()) {
+        for (UUID patientId : included) {
             RoundPatientReview review = new RoundPatientReview();
             review.setRoundId(round.getId());
             review.setPatientId(patientId);
@@ -72,7 +82,7 @@ public class RoundService {
             reviewRepository.save(review);
         }
 
-        return toResponse(round);
+        return toResponse(round).withExcluded(excluded);
     }
 
     public RoundResponse getByPublicId(UUID publicId) {
@@ -136,7 +146,7 @@ public class RoundService {
     private RoundResponse toResponse(Round round, ReviewCounts counts) {
         return new RoundResponse(round.getPublicId(), round.getWardId(), round.getStatus(), round.getCreatedBy(),
                 round.getConductedBy(), round.getCreatedAt(), round.getStartedAt(), round.getEndedAt(),
-                counts != null ? counts : new ReviewCounts(0, 0, 0));
+                counts != null ? counts : new ReviewCounts(0, 0, 0), List.of());
     }
 
     private Map<UUID, ReviewCounts> reviewCounts(List<UUID> roundIds) {
