@@ -18,7 +18,7 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
     List<OutboxEvent> findDue(@Param("status") OutboxStatus status, @Param("now") Instant now,
                               @Param("held") Collection<String> held, Pageable pageable);
     @Query("select e from OutboxEvent e where e.status = :status and e.nextRetryAt <= :now and e.eventType = :type "
-            + "order by e.nextRetryAt, e.createdAt")
+            + "order by e.attempts, e.createdAt") // a new one goes before one that has failed
     List<OutboxEvent> findDueOfType(@Param("status") OutboxStatus status, @Param("now") Instant now, @Param("type") String type, Pageable pageable);
 
     boolean existsByIdempotencyKey(String idempotencyKey);
