@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.TestPatients;
 import com.dayo.careround.roundservice.data.models.Note;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
 import com.dayo.careround.roundservice.data.models.enums.NoteContext;
@@ -37,7 +38,8 @@ class ReviewClosedByDischargeTest {
     private final NoteRepository notes = mock(NoteRepository.class);
     private final RoundPatientReviewService service = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
             roundService, mock(RoundRepository.class), outbox, new ObjectMapper(), careTasks);
-    private final NoteService noteService = new NoteService(notes, mock(NoteAddendumRepository.class), service, mock(RoundRepository.class));
+    private final NoteService noteService = new NoteService(notes, mock(NoteAddendumRepository.class), service, mock(RoundRepository.class),
+            TestPatients.admitted(), mock(EmergencyEpisodeRepository.class));
 
     private RoundPatientReview review(RoundPatientReviewState state) {
         RoundPatientReview r = new RoundPatientReview();

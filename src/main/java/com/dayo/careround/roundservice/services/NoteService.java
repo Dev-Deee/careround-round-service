@@ -1,5 +1,12 @@
 package com.dayo.careround.roundservice.services;
 
+import lombok.extern.slf4j.Slf4j;
+import io.grpc.StatusRuntimeException;
+import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
+import com.dayo.careround.roundservice.data.models.enums.NoteContext;
+import com.dayo.careround.roundservice.data.repositories.EmergencyEpisodeRepository;
+import com.dayo.careround.roundservice.grpc.PatientVerificationClient;
+import com.dayo.careround.roundservice.exception.PatientDischargedException;
 import com.dayo.careround.roundservice.data.models.Note;
 import com.dayo.careround.roundservice.data.models.NoteAddendum;
 import com.dayo.careround.roundservice.data.models.enums.NoteStatus;
@@ -25,12 +32,15 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class NoteService {
 
     private final NoteRepository noteRepository;
     private final NoteAddendumRepository noteAddendumRepository;
     private final RoundPatientReviewService reviewService;
     private final RoundRepository roundRepository;
+    private final PatientVerificationClient patientVerificationClient;
+    private final EmergencyEpisodeRepository emergencyEpisodeRepository;
 
     @Transactional
     public NoteResponse create(UUID authorId, CreateNoteRequest request) {
@@ -38,6 +48,7 @@ public class NoteService {
         if (request.roundId() != null && roundRepository.findByPublicId(request.roundId()).isEmpty()) {
             throw new RoundNotFoundException("No round with that id");
         }
+        requireNoteAllowed(request);
         Note note = new Note();
         note.setPatientId(request.patientId());
         note.setContext(request.context());
@@ -119,6 +130,25 @@ public class NoteService {
         return noteAddendumRepository.findByNoteId(noteId).stream()
                 .map(this::toAddendumResponse)
                 .toList();
+    }
+
+    // New notes only. A discharged patient gets none, except EMERGENCY notes while an emergency is active. Drafts begun
+    // before the discharge can still be committed and committed notes still take addenda: neither comes through here.
+    // If patient-service cannot answer, the note is accepted: an outage must not stop a clinician writing.
+    private void requireNoteAllowed(CreateNoteRequest request) {
+        PatientExistsResponse patient;
+        try {
+            patient = patientVerificationClient.lookup(request.patientId());
+        } catch (StatusRuntimeException e) {
+            log.warn("Note for patient {} accepted WITHOUT the discharge check: patient-service did not answer ({})",
+                    request.patientId(), e.getStatus().getCode());
+            return;
+        }
+        if (!PatientVerificationClient.isDischarged(patient)) return;
+        if (request.context() == NoteContext.EMERGENCY
+                && emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(request.patientId())) return;
+        throw new PatientDischargedException("This patient has been discharged: no new note can be written"
+                + " (add an addendum to a committed note instead)");
     }
 
     // Drafts are personal: only the author edits or commits them, even across a round hand-off (FR-1.7).

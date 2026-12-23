@@ -29,7 +29,8 @@ class NoteCommitTest {
         when(notes.findById(note.getId())).thenReturn(Optional.of(note));
         Instant before = Instant.now();
 
-        var r = new NoteService(notes, mock(NoteAddendumRepository.class), mock(RoundPatientReviewService.class), mock(RoundRepository.class))
+        var r = new NoteService(notes, mock(NoteAddendumRepository.class), mock(RoundPatientReviewService.class), mock(RoundRepository.class),
+                com.dayo.careround.roundservice.TestPatients.admitted(), mock(com.dayo.careround.roundservice.data.repositories.EmergencyEpisodeRepository.class))
                 .commit(note.getId(), note.getAuthorId(), null);
 
         assertThat(note.getStatus()).isEqualTo(NoteStatus.COMMITTED);
