@@ -62,7 +62,8 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   "ward unknown".
 - **Never needed** for declaring, stabilizing or looking up an active emergency, nor for an EMERGENCY note while the emergency lasts (recorded with
   the reason `ACTIVE_EMERGENCY`). Those are flagged all the same.
-- Starting, ending and reading the patients of a round go by the round's ward; reviews, tasks and notes by the patient's.
+- Everything goes by the patient's own ward, also on a round that takes in patients of several wards: opening its patients, starting or ending it
+  needs a reason as soon as the round or one of its patients is of another ward.
 - **Acknowledging a task** of another ward needs a reason like any change.
 - **Creating a round**, scheduled or not: a doctor, or the active charge nurse of that ward (403 otherwise; ward-service down → 503).
 - **A doctor's round list** also has the SCHEDULED rounds of their own ward, whoever made them; `doctorId` = themselves leaves those out.

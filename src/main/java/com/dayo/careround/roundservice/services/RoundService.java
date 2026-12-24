@@ -63,12 +63,15 @@ public class RoundService {
         // Discharged patients are left out rather than failing the round for everyone else.
         List<UUID> included = new ArrayList<>();
         List<UUID> excluded = new ArrayList<>();
+        java.util.Map<UUID, UUID> wards = new java.util.HashMap<>();
         for (UUID patientId : new java.util.LinkedHashSet<>(request.patientIds())) { // listed twice counts once
             PatientExistsResponse patient = patientVerificationClient.lookup(patientId);
             if (!patient.getExists()) {
                 throw new PatientNotFoundException("No patient with id " + patientId + " exists");
             }
-            access.open(patientId, PatientVerificationClient.lastWard(patient)); // the round may take in a patient of another ward
+            UUID patientWard = PatientVerificationClient.lastWard(patient);
+            wards.put(patientId, patientWard);
+            access.open(patientId, patientWard); // the round may take in a patient of another ward
             (PatientVerificationClient.isDischarged(patient) ? excluded : included).add(patientId);
         }
         if (included.isEmpty() && !excluded.isEmpty()) {
@@ -92,6 +95,7 @@ public class RoundService {
             RoundPatientReview review = new RoundPatientReview();
             review.setRoundId(round.getId());
             review.setPatientId(patientId);
+            review.setPatientWardId(wards.get(patientId));
             // FR-3.2: a patient in an emergency joins the round SUSPENDED; stabilizing opens the review.
             // A scheduled round looks again when it starts.
             review.setState(!scheduled && emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(patientId)

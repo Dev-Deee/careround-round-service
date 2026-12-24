@@ -90,6 +90,7 @@ public class EmergencyEpisodeService {
 
         access.openWithoutReason(patientId, episode.getWardId());
         if (episode.getResolvedAt() != null) {
+            access.read("EMERGENCY", episodeId, patientId);
             return toResponse(episode); // already resolved — idempotent no-op, not an error
         }
 

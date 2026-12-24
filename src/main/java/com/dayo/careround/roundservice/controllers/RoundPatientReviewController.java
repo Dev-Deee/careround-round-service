@@ -1,8 +1,8 @@
 package com.dayo.careround.roundservice.controllers;
 
+import com.dayo.careround.roundservice.services.RoundAccess;
 import com.dayo.careround.roundservice.audit.PatientAccess;
 import com.dayo.careround.roundservice.audit.PatientWards;
-import com.dayo.careround.roundservice.services.RoundService;
 import com.dayo.careround.roundservice.dto.request.AcknowledgeTasksRequest;
 import com.dayo.careround.roundservice.dto.request.ResolveReviewRequest;
 import com.dayo.careround.roundservice.dto.response.RoundPatientReviewResponse;
@@ -24,7 +24,7 @@ import java.util.UUID;
 public class RoundPatientReviewController {
 
     private final RoundPatientReviewService reviewService;
-    private final RoundService roundService;
+    private final RoundAccess roundAccess;
     private final PatientAccess access;
     private final PatientWards wards;
 
@@ -35,7 +35,7 @@ public class RoundPatientReviewController {
 
     @GetMapping
     public ResponseEntity<List<RoundPatientReviewResponse>> getByRound(@RequestParam UUID roundPublicId) {
-        access.readWard("REVIEW", roundService.wardOf(roundPublicId));
+        roundAccess.read(roundPublicId);
         return ResponseEntity.ok(reviewService.getByRoundPublicId(roundPublicId));
     }
 

@@ -91,7 +91,6 @@ public class RoundLifecycleService {
         if (round.getStatus() == RoundStatus.COMPLETED) {
             throw new RoundNotStartableException("This round is already completed");
         }
-        openPatients(reviews, key.getWardId());
         List<RoundPatientReview> left = reviews.stream()
                 .filter(r -> OPEN.contains(r.getState()) && discharged.contains(r.getPatientId())).toList();
         left.forEach(r -> r.setState(RoundPatientReviewState.DISCHARGED));
@@ -107,11 +106,6 @@ public class RoundLifecycleService {
         access.wroteWard("START", "ROUND", round.getPublicId(), round.getWardId());
         if (!left.isEmpty()) roundService.recheckCompletion(round.getId()); // nobody may be left to review
         return roundService.toResponse(round);
-    }
-
-    // The caller opened the round's ward, with a reason if it is not theirs: that covers the patients on the round.
-    private void openPatients(List<RoundPatientReview> reviews, UUID wardId) {
-        reviews.forEach(r -> access.openWithoutReason(r.getPatientId(), wardId));
     }
 
     private void requireDoctorOrChargeNurse(UUID wardId, UUID callerUserId, String callerRole, String action) {
@@ -143,7 +137,6 @@ public class RoundLifecycleService {
             return roundService.toResponse(round);
         }
 
-        openPatients(reviews, key.getWardId());
         List<RoundPatientReview> suspended = reviews.stream()
                 .filter(r -> r.getState() == RoundPatientReviewState.SUSPENDED)
                 .toList();

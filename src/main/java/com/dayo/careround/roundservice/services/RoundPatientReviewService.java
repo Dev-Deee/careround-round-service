@@ -284,6 +284,7 @@ public class RoundPatientReviewService {
         RoundPatientReview freshReview = new RoundPatientReview();
         freshReview.setRoundId(newRoundId);
         freshReview.setPatientId(review.getPatientId());
+        freshReview.setPatientWardId(review.getPatientWardId());
         // Still in the emergency that suspended it: suspended in the new round too. Stabilizing waits for this review's lock.
         freshReview.setState(emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(review.getPatientId())
                 ? RoundPatientReviewState.SUSPENDED : RoundPatientReviewState.PENDING);

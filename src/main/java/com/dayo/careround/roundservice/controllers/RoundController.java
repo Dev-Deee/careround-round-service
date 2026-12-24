@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.controllers;
 
+import com.dayo.careround.roundservice.services.RoundAccess;
 import com.dayo.careround.roundservice.audit.PatientAccess;
 import com.dayo.careround.roundservice.audit.PatientWards;
 import com.dayo.careround.roundservice.dto.request.CreateRoundRequest;
@@ -35,6 +36,7 @@ public class RoundController {
     private final RoundLifecycleService roundLifecycleService;
     private final RoundPatientReviewService reviewService;
     private final ChargeVerificationClient chargeVerificationClient;
+    private final RoundAccess roundAccess;
     private final PatientAccess access;
     private final PatientWards wards;
 
@@ -96,7 +98,7 @@ public class RoundController {
     // The patients on a round: one review per patient (same data as GET /api/v1/reviews?roundPublicId=).
     @GetMapping("/{publicId}/patients")
     public ResponseEntity<List<RoundPatientReviewResponse>> patients(@PathVariable UUID publicId) {
-        access.readWard("REVIEW", roundService.wardOf(publicId));
+        roundAccess.read(publicId);
         return ResponseEntity.ok(reviewService.getByRoundPublicId(publicId));
     }
 
@@ -120,7 +122,7 @@ public class RoundController {
     public ResponseEntity<RoundResponse> startRound(
             @PathVariable UUID publicId,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
-        access.openWard(roundService.wardOf(publicId));
+        roundAccess.open(publicId);
         return ResponseEntity.ok(roundLifecycleService.startRound(publicId, principal.userId(), principal.role()));
     }
 
@@ -128,7 +130,7 @@ public class RoundController {
     public ResponseEntity<RoundResponse> endRound(
             @PathVariable UUID publicId,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
-        access.openWard(roundService.wardOf(publicId));
+        roundAccess.open(publicId);
         return ResponseEntity.ok(roundLifecycleService.endRound(publicId, principal.userId(), principal.role()));
     }
 }
