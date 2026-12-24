@@ -32,6 +32,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 /** 11c: rounds planned ahead, and acknowledging tasks one by one. */
@@ -47,7 +48,7 @@ class ScheduledRoundTest {
     private final RoundPatientReviewService reviewService = new RoundPatientReviewService(reviews, episodes, roundService, rounds,
             mock(OutboxEventRepository.class), new ObjectMapper(), careTasks, TestPatients.admitted(), TestTransactions.direct());
     private final RoundLifecycleService lifecycle = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService,
-            TestTransactions.direct());
+            TestTransactions.direct(), TestPatients.admitted());
     private final UUID caller = UUID.randomUUID();
     private final Round round = new Round();
     private final RoundPatientReview review = new RoundPatientReview();
@@ -148,6 +149,38 @@ class ScheduledRoundTest {
         when(episodes.lockActiveByPatientIds(List.of(review.getPatientId()))).thenReturn(List.of(episode));
         start("DOCTOR");
         assertThat(review.getState()).isEqualTo(RoundPatientReviewState.SUSPENDED);
+    }
+
+    private void startWith(com.dayo.careround.roundservice.grpc.PatientVerificationClient patients) {
+        new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService, TestTransactions.direct(), patients)
+                .startRound(round.getPublicId(), caller, "DOCTOR");
+    }
+
+    @Test
+    void aPatientWhoLeftUnnoticedIsClosedAtTheStartAndAnEmptyRoundIsCompleted() {
+        when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId()));
+        when(reviews.findByRoundId(round.getId())).thenReturn(List.of(review));
+        startWith(TestPatients.discharged());
+        assertThat(review.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
+        assertThat(round.getStatus()).isEqualTo(RoundStatus.COMPLETED);
+    }
+
+    @Test
+    void aClosedReviewIsNotTouchedAtTheStart() {
+        review.setState(RoundPatientReviewState.CARRIED_FORWARD);
+        when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId()));
+        startWith(TestPatients.discharged());
+        assertThat(review.getState()).isEqualTo(RoundPatientReviewState.CARRIED_FORWARD);
+    }
+
+    @Test
+    void theRoundStartsWhenPatientServiceDoesNotAnswerAndItIsAskedOnlyOnce() {
+        when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId(), UUID.randomUUID()));
+        var down = TestPatients.down();
+        startWith(down);
+        verify(down, times(1)).lookup(any());
+        assertThat(round.getStatus()).isEqualTo(RoundStatus.IN_PROGRESS);
+        assertThat(review.getState()).isEqualTo(RoundPatientReviewState.PENDING);
     }
 
     @Test
@@ -289,7 +322,7 @@ class ScheduledRoundTest {
         var manager = mock(org.springframework.transaction.PlatformTransactionManager.class);
         when(charge.isActiveChargeNurse(any(), any())).thenReturn(true);
         new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService,
-                new org.springframework.transaction.support.TransactionTemplate(manager)).startRound(round.getPublicId(), caller, "NURSE");
+                new org.springframework.transaction.support.TransactionTemplate(manager), TestPatients.admitted()).startRound(round.getPublicId(), caller, "NURSE");
         var order = inOrder(charge, manager, reviews, rounds);
         order.verify(charge).isActiveChargeNurse(any(), any());
         order.verify(manager).getTransaction(any());

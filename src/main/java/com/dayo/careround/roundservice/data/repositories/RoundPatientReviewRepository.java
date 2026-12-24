@@ -31,7 +31,12 @@ public interface RoundPatientReviewRepository extends JpaRepository<RoundPatient
     @Query("select r.patientId from RoundPatientReview r where r.id = :id")
     Optional<UUID> findPatientIdById(@Param("id") UUID id);
 
-    // Every review of the round, locked in id order (ending the round).
+    // The ids only, for the same reason.
+    @Query("select distinct r.patientId from RoundPatientReview r where r.roundId = :roundId and r.state in :states")
+    List<UUID> findPatientIdsByRoundIdAndStateIn(@Param("roundId") UUID roundId,
+                                                 @Param("states") Collection<RoundPatientReviewState> states);
+
+    // Every review of the round, locked in id order (starting or ending the round).
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from RoundPatientReview r where r.roundId = :roundId order by r.id")
     List<RoundPatientReview> lockByRoundId(@Param("roundId") UUID roundId);

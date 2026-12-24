@@ -12,17 +12,24 @@ import com.dayo.careround.roundservice.dto.response.RoundResponse;
 import com.dayo.careround.roundservice.exception.NotAuthorizedToEndRoundException;
 import com.dayo.careround.roundservice.exception.RoundNotFoundException;
 import com.dayo.careround.roundservice.grpc.ChargeVerificationClient;
+import com.dayo.careround.roundservice.grpc.PatientVerificationClient;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RoundLifecycleService {
+
+    private static final List<RoundPatientReviewState> OPEN = List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED);
 
     private final RoundRepository roundRepository;
     private final RoundPatientReviewRepository reviewRepository;
@@ -30,19 +37,35 @@ public class RoundLifecycleService {
     private final ChargeVerificationClient chargeVerificationClient;
     private final RoundService roundService;
     private final TransactionTemplate transactionTemplate;
+    private final PatientVerificationClient patientVerificationClient;
 
     /**
      * Starts a SCHEDULED round: a doctor, or the ward's active charge nurse. Starting it again changes nothing. A patient
-     * with an active emergency is SUSPENDED, as if the emergency had been declared during the round.
+     * with an active emergency is SUSPENDED, as if the emergency had been declared during the round. One who was discharged
+     * without this round hearing of it (while it was being created, or a discharge event given up on) is closed.
      */
     public RoundResponse startRound(UUID roundPublicId, UUID callerUserId, String callerRole) {
         RoundRepository.RoundKey key = roundRepository.findKeyByPublicId(roundPublicId)
                 .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
         requireDoctorOrChargeNurse(key.getWardId(), callerUserId, callerRole, "start"); // may ask ward-service: no transaction yet
-        return transactionTemplate.execute(tx -> startLocked(key, callerUserId, callerRole));
+        Set<UUID> discharged = dischargedPatients(key.getId()); // asks patient-service: no transaction yet
+        return transactionTemplate.execute(tx -> startLocked(key, callerUserId, callerRole, discharged));
     }
 
-    private RoundResponse startLocked(RoundRepository.RoundKey key, UUID callerUserId, String callerRole) {
+    // Without an answer the round starts anyway: resolving asks patient-service again.
+    private Set<UUID> dischargedPatients(UUID roundId) {
+        Set<UUID> discharged = new HashSet<>();
+        try {
+            for (UUID patientId : reviewRepository.findPatientIdsByRoundIdAndStateIn(roundId, OPEN)) {
+                if (PatientVerificationClient.isDischarged(patientVerificationClient.lookup(patientId))) discharged.add(patientId);
+            }
+        } catch (io.grpc.StatusRuntimeException e) {
+            log.warn("Round {} started WITHOUT the full discharge check: patient-service did not answer ({})", roundId, e.getStatus().getCode());
+        }
+        return discharged;
+    }
+
+    private RoundResponse startLocked(RoundRepository.RoundKey key, UUID callerUserId, String callerRole, Set<UUID> discharged) {
         // Same lock order as everywhere: the reviews, then the round.
         List<RoundPatientReview> reviews = reviewRepository.lockByRoundId(key.getId());
         Round round = roundRepository.findForUpdateById(key.getId())
@@ -53,6 +76,10 @@ public class RoundLifecycleService {
         if (round.getStatus() == RoundStatus.COMPLETED) {
             throw new RoundNotStartableException("This round is already completed");
         }
+        List<RoundPatientReview> left = reviews.stream()
+                .filter(r -> OPEN.contains(r.getState()) && discharged.contains(r.getPatientId())).toList();
+        left.forEach(r -> r.setState(RoundPatientReviewState.DISCHARGED));
+        reviewRepository.saveAll(left);
         reviewService.suspendActiveEmergencies(reviews);
         round.setStatus(RoundStatus.IN_PROGRESS);
         round.setStartedAt(Instant.now());
@@ -60,6 +87,7 @@ public class RoundLifecycleService {
             round.setConductedBy(callerUserId);
         }
         roundRepository.save(round);
+        if (!left.isEmpty()) roundService.recheckCompletion(round.getId()); // nobody may be left to review
         return roundService.toResponse(round);
     }
 
