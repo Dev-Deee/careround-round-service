@@ -95,7 +95,7 @@ public class RoundLifecycleService {
         reviewRepository.saveAll(left);
         reviewService.suspendActiveEmergencies(reviews);
         round.setStatus(RoundStatus.IN_PROGRESS);
-        round.setStartedAt(Instant.now());
+        round.setStartedAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)); // as stored: a repeated start answers the same
         if (round.getConductedBy() == null && "DOCTOR".equals(callerRole)) {
             round.setConductedBy(callerUserId);
         }

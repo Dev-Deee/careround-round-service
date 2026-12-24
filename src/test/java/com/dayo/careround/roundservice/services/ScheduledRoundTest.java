@@ -115,6 +115,7 @@ class ScheduledRoundTest {
     void aDoctorStartsItOnceAndLocksReviewsBeforeTheRound() {
         start("DOCTOR");
         Instant startedAt = round.getStartedAt();
+        assertThat(startedAt.getNano() % 1000).isZero(); // the database keeps microseconds
         assertThat(round.getStatus()).isEqualTo(RoundStatus.IN_PROGRESS);
         assertThat(round.getConductedBy()).isEqualTo(caller);
         InOrder order = inOrder(reviews, rounds);
