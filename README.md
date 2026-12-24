@@ -81,7 +81,8 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   the Kafka topic `audit.checkpoints` (kept for ever) every 5 minutes. A break is logged at ERROR with `AUDIT the chain is broken`.
 - Admins: `GET /api/v1/rounds/audit?flagged=true&patientId&actorId&from&to&page&size` and `GET /api/v1/rounds/audit/verify` (`missedWaiting` = entries still to be added).
 - Entries hold ids only: no names, note text, phone numbers or codes.
-- The database user the service uses should only be able to add rows to that table: see the SQL handed over with this phase.
+- The database user the service uses should only be able to add rows to that table: `infra/up.sh` in the gateway repository creates it (`careround_round_app`, see
+  `infra/full/audit-user.sql`). Its tables then belong to the owner, who runs the migrations (`DB_MIGRATION_USERNAME`).
 
 ## Read side (rounds)
 
