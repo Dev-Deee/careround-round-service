@@ -70,7 +70,8 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 - **Every change** leaves an entry in `audit_log_entries`, in the same transaction: no entry, no change, **except in an emergency** (next point). Reads inside the own ward
   leave one entry per person, ward and kind of data every 15 minutes; every read outside it leaves its own.
 - **Emergencies win over the audit log.** Declaring, stabilizing and looking up an emergency, and EMERGENCY notes while it is active, go ahead
-  even if the entry cannot be written (within about 3 s). The missed entry is kept in `audit_missed_entries`, logged at ERROR
+  even if the entry cannot be written or the log does not answer. After it was silent once, everything else is refused at once (one
+  request every 5 s tries again), so that nobody holds the locks and connections an emergency needs. The missed entry is kept in `audit_missed_entries`, logged at ERROR
   (`AUDIT an emergency went ahead WITHOUT its entry`) and listed for admins at `GET /api/v1/rounds/audit/missed`. Every 30 s the service tries to
   add it to the chain, marked `late` with `occurredAt` = when it really happened. If it cannot be kept either, that ERROR line is the only record.
   Until it is added, nothing protects it from being changed in the database. Acknowledging an emergency's alert is done in
