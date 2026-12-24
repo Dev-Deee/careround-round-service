@@ -1,5 +1,7 @@
 package com.dayo.careround.roundservice.grpc;
 
+import com.dayo.careround.roundservice.data.models.EmergencyEpisode;
+import com.dayo.careround.roundservice.data.repositories.EmergencyEpisodeRepository;
 import com.dayo.careround.roundservice.data.repositories.RoundRepository;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
@@ -14,11 +16,12 @@ import static org.mockito.Mockito.*;
 class RoundQueryGrpcServiceTest {
 
     private final RoundRepository rounds = mock(RoundRepository.class);
+    private final EmergencyEpisodeRepository episodes = mock(EmergencyEpisodeRepository.class);
     @SuppressWarnings("unchecked")
     private final StreamObserver<RoundWardResponse> observer = mock(StreamObserver.class);
 
     private void call(String id) {
-        new RoundQueryGrpcService(rounds).getRoundWard(RoundWardRequest.newBuilder().setRoundId(id).build(), observer);
+        new RoundQueryGrpcService(rounds, episodes).getRoundWard(RoundWardRequest.newBuilder().setRoundId(id).build(), observer);
     }
 
     @Test
@@ -38,6 +41,24 @@ class RoundQueryGrpcServiceTest {
         call("x");
         verify(observer).onError(argThat(t -> Status.fromThrowable(t).getCode() == Status.Code.INVALID_ARGUMENT));
         verify(observer, never()).onNext(any());
+    }
+
+    @Test
+    void anEmergencyIsActiveUntilItIsStabilized() {
+        @SuppressWarnings("unchecked")
+        StreamObserver<EmergencyStatusResponse> answers = mock(StreamObserver.class);
+        RoundQueryGrpcService service = new RoundQueryGrpcService(rounds, episodes);
+        UUID id = UUID.randomUUID();
+        EmergencyStatusRequest request = EmergencyStatusRequest.newBuilder().setEpisodeId(id.toString()).build();
+        service.getEmergencyStatus(request, answers);
+        verify(answers).onNext(EmergencyStatusResponse.getDefaultInstance()); // unknown
+        EmergencyEpisode episode = new EmergencyEpisode();
+        when(episodes.findById(id)).thenReturn(Optional.of(episode));
+        service.getEmergencyStatus(request, answers);
+        verify(answers).onNext(EmergencyStatusResponse.newBuilder().setFound(true).setActive(true).build());
+        episode.setResolvedAt(java.time.Instant.now());
+        service.getEmergencyStatus(request, answers);
+        verify(answers).onNext(EmergencyStatusResponse.newBuilder().setFound(true).build());
     }
 
     private static <T> T any() { return org.mockito.ArgumentMatchers.any(); }

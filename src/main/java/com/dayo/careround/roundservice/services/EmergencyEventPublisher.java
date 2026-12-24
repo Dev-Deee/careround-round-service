@@ -79,7 +79,8 @@ public class EmergencyEventPublisher {
                 log.error("Declared emergency {} fails while Kafka answers: the ward is NOT alerted yet", event.getIdempotencyKey());
             }
             outboxEventRepository.save(event);
-            if (kafkaDown) return; // the rest would only wait for the same broker; from the first one again in a second
+            // Each further failure would cost a new emergency about twenty seconds. In a second the untried ones are read first.
+            if (result == KafkaEventSender.Result.UNAVAILABLE) return;
         }
     }
 
