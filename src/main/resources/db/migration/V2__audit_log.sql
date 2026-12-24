@@ -41,3 +41,6 @@ CREATE TABLE IF NOT EXISTS audit_missed_entries (
     CONSTRAINT audit_missed_entries_pkey PRIMARY KEY (id),
     CONSTRAINT audit_missed_entries_ward_check_check CHECK (ward_check IN ('IN_WARD', 'OUT_OF_WARD', 'WARD_UNKNOWN', 'SYSTEM'))
 );
+
+-- The patient's ward when the review was made (Phase 11b).
+ALTER TABLE round_patient_reviews ADD COLUMN IF NOT EXISTS patient_ward_id uuid;
