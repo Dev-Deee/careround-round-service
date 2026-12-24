@@ -1,5 +1,7 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.data.models.TaskAcknowledgement;
+import com.dayo.careround.roundservice.dto.response.TaskAcknowledgementResponse;
 import com.dayo.careround.roundservice.exception.PatientServiceUnavailableException;
 import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -67,11 +69,11 @@ public class RoundPatientReviewService {
     }
 
     /**
-     * Acknowledges every care task currently pending for the patient. Tasks created afterwards are
-     * not covered and block resolve until tasks are acknowledged again. The review is locked and read only after
-     * care-task-service has answered, so a discharge that closed it meanwhile is seen and never undone.
+     * Acknowledges the named care tasks. Each must be pending for the patient, or acknowledged on this review already: a
+     * repeat changes nothing and keeps the first person and time. The review is locked and read only after care-task-service
+     * has answered, so a discharge that closed it meanwhile is seen and never undone.
      */
-    public void acknowledgeTasks(UUID reviewId) {
+    public void acknowledgeTasks(UUID reviewId, Set<UUID> taskIds, UUID staffId) {
         UUID patientId = reviewRepository.findPatientIdById(reviewId)
                 .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
         Set<UUID> pending = new HashSet<>(careTaskQueryClient.getPendingTaskIds(patientId));
@@ -81,10 +83,27 @@ public class RoundPatientReviewService {
             if (review.getState() != RoundPatientReviewState.PENDING && review.getState() != RoundPatientReviewState.SUSPENDED) {
                 throw new ReviewNotResolvableException("Only an open review can be acknowledged — current state: " + review.getState());
             }
-            review.setAcknowledgedTaskIds(pending);
-            review.setTasksAcknowledged(true);
+            requireStarted(review);
+            Set<UUID> fresh = new HashSet<>(taskIds);
+            fresh.removeAll(review.acknowledgedTaskIds());
+            if (!pending.containsAll(fresh)) {
+                fresh.removeAll(pending);
+                throw new ReviewNotResolvableException("Not pending for this patient, reload the tasks: " + fresh);
+            }
+            Instant now = Instant.now();
+            fresh.forEach(id -> review.getTaskAcknowledgements().add(new TaskAcknowledgement(id, staffId, now)));
+            review.setTasksAcknowledged(review.acknowledgedTaskIds().containsAll(pending));
             reviewRepository.save(review);
         });
+    }
+
+    public void acknowledgeTask(UUID roundPublicId, UUID patientId, UUID taskId, UUID staffId) {
+        Round round = roundRepository.findByPublicId(roundPublicId)
+                .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
+        RoundPatientReview review = reviewRepository.findByRoundIdAndPatientId(round.getId(), patientId).stream()
+                .min(java.util.Comparator.comparing(r -> r.getState() != RoundPatientReviewState.PENDING && r.getState() != RoundPatientReviewState.SUSPENDED))
+                .orElseThrow(() -> new ReviewNotFoundException("This patient is not on that round"));
+        acknowledgeTasks(review.getId(), Set.of(taskId), staffId);
     }
 
     // Called when a note is committed with ?reviewId: the note must be this review's patient's ROUND note, and the
@@ -107,6 +126,7 @@ public class RoundPatientReviewService {
         if (review.getState() != RoundPatientReviewState.PENDING && review.getState() != RoundPatientReviewState.SUSPENDED) {
             throw new NoteReviewMismatchException("This review is already " + review.getState());
         }
+        requireStarted(review);
         review.setClinicalNoteId(note.getId());
         reviewRepository.save(review);
     }
@@ -133,18 +153,17 @@ public class RoundPatientReviewService {
             throw new ReviewNotResolvableException(
                     "Only a PENDING review can be resolved — current state: " + review.getState());
         }
-        if (!review.isTasksAcknowledged()) {
-            throw new ReviewNotResolvableException("Tasks must be acknowledged before resolving");
-        }
-        unacknowledged.removeAll(review.getAcknowledgedTaskIds());
+        requireStarted(review);
+        unacknowledged.removeAll(review.acknowledgedTaskIds()); // the live pending set decides: nothing pending, nothing to acknowledge
         if (!unacknowledged.isEmpty()) {
             throw new ReviewNotResolvableException(unacknowledged.size()
-                    + " pending care task(s) not acknowledged — acknowledge tasks again before resolving: " + unacknowledged);
+                    + " pending care task(s) not acknowledged: " + unacknowledged);
         }
         if (review.getClinicalNoteId() == null) {
             throw new ReviewNotResolvableException("A committed clinical note is required before resolving");
         }
 
+        review.setTasksAcknowledged(true);
         review.setState(RoundPatientReviewState.RESOLVED);
         review.setStatusSummary(request.statusSummary());
         review.setResolvedByDoctorId(doctorId);
@@ -180,6 +199,23 @@ public class RoundPatientReviewService {
     @Transactional
     public void lockOpenReviews(UUID patientId) {
         reviewRepository.lockOpenByPatientId(patientId, List.of(RoundPatientReviewState.PENDING, RoundPatientReviewState.SUSPENDED));
+    }
+
+    /**
+     * Called when a scheduled round starts, with its reviews locked: emergencies declared before the start did not touch
+     * them (suspendForEmergency skips a round that is not in progress).
+     */
+    @Transactional
+    public void suspendActiveEmergencies(List<RoundPatientReview> lockedReviews) {
+        List<RoundPatientReview> pending = lockedReviews.stream().filter(r -> r.getState() == RoundPatientReviewState.PENDING).toList();
+        if (pending.isEmpty()) return;
+        Set<UUID> inEmergency = emergencyEpisodeRepository
+                .lockActiveByPatientIds(pending.stream().map(RoundPatientReview::getPatientId).toList()).stream()
+                .map(EmergencyEpisode::getPatientId).collect(java.util.stream.Collectors.toSet());
+        pending.stream().filter(r -> inEmergency.contains(r.getPatientId())).forEach(r -> {
+            r.setState(RoundPatientReviewState.SUSPENDED);
+            reviewRepository.save(r);
+        });
     }
 
     /**
@@ -259,6 +295,14 @@ public class RoundPatientReviewService {
         }
     }
 
+    // The reviews of a SCHEDULED round exist already, but the work on them begins with the round, and never
+    // does if the round is cancelled first.
+    private void requireStarted(RoundPatientReview review) {
+        if (roundRepository.neverStarted(review.getRoundId())) {
+            throw new ReviewNotResolvableException("This round was not started");
+        }
+    }
+
     private RoundPatientReview lockOrThrow(UUID reviewId) {
         return reviewRepository.findForUpdateById(reviewId)
                 .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
@@ -294,7 +338,9 @@ public class RoundPatientReviewService {
                 review.getId(), review.getRoundId(), review.getPatientId(),
                 review.getState(), review.isTasksAcknowledged(), review.getClinicalNoteId(),
                 review.getStatusSummary(), review.getResolvedByDoctorId(), review.getReviewedAt(),
-                roundRepository.findById(review.getRoundId()).map(Round::getPublicId).orElse(null)
+                roundRepository.findById(review.getRoundId()).map(Round::getPublicId).orElse(null),
+                review.getTaskAcknowledgements().stream().map(a -> new TaskAcknowledgementResponse(a.getCareTaskId(),
+                        a.getAcknowledgedBy(), a.getAcknowledgedAt())).toList()
         );
     }
 

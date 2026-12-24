@@ -19,6 +19,11 @@ public interface RoundRepository extends JpaRepository<Round, UUID>, JpaSpecific
     @Query("select r from Round r where r.id = :id")
     Optional<Round> findForUpdateById(@Param("id") UUID id);
 
+    // A scheduled round that nobody started, also when it was cancelled since. The entity is not loaded, so that
+    // findForUpdateById stays the first load. (startedAt alone does not tell: it is null on old rounds.)
+    @Query("select count(r) > 0 from Round r where r.id = :id and r.scheduledFor is not null and r.startedAt is null")
+    boolean neverStarted(@Param("id") UUID id);
+
     // Ids only, so that the entity is not loaded before findForUpdateById.
     interface RoundKey {
         UUID getId();

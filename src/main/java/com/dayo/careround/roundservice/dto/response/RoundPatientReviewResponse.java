@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.dto.response;
 
+import java.util.List;
 import com.dayo.careround.roundservice.data.models.enums.RoundPatientReviewState;
 
 import java.time.Instant;
@@ -15,5 +16,6 @@ public record RoundPatientReviewResponse(
         String statusSummary,
         UUID resolvedByDoctorId,
         Instant reviewedAt,
-        UUID roundPublicId
+        UUID roundPublicId,
+        List<TaskAcknowledgementResponse> acknowledgements
 ) {}

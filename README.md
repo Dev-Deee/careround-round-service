@@ -37,6 +37,21 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   is carried forward; stabilizing opens it. Declaring, stabilizing and creating a round take one Postgres lock per patient,
   before any review or round is locked. Lock order: patient, reviews by id, round.
 
+## Scheduled rounds and task acknowledgement (11c)
+
+- `POST /api/v1/rounds` takes an optional `scheduledFor` (in the future, at most a year ahead): the round is `SCHEDULED` and starts only with
+  `POST /api/v1/rounds/{publicId}/start` (doctor, or the ward's active charge nurse; repeatable; `COMPLETED` → 409).
+  Nothing starts by itself at the planned time.
+- Before the start its reviews cannot be acknowledged, given a note or resolved (409). A patient discharged meanwhile is
+  closed as in any round (the start also asks patient-service, for a few seconds at most, and goes ahead with a WARN line for those without an answer; with nobody left the answer is a `COMPLETED` round); one with an active emergency is `SUSPENDED` at the start. `/end` cancels a round never started.
+- `POST /api/v1/reviews/{id}/acknowledge-tasks` `{"taskIds": [...]}`, or for one task
+  `POST /api/v1/rounds/{publicId}/patients/{patientId}/tasks/{taskId}/acknowledge`. Every task is named; the server never
+  expands "all" (missing, empty or misspelled list → 400). A task that is not pending for this patient → 409. Each
+  acknowledgement keeps who and when (`acknowledgements`); repeating one changes nothing.
+- Resolving checks the patient's pending tasks at that moment: each must be acknowledged. With none pending, no
+  acknowledgement is needed.
+- Lock order with a start: patient, reviews by id, round, emergency episode.
+
 ## Read side (rounds)
 
 | Endpoint | Who | Notes |
@@ -46,9 +61,8 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 
 **Round fields added:** `createdBy`, `conductedBy`, `createdAt`, `startedAt`, `endedAt`, `reviewCounts`
 `{pending, suspended, resolved}` (carried-forward / discharged reviews are not counted). `conductedBy` is the
-creator if a doctor; for a nurse-created round it is the first doctor to resolve a review; a carried-forward
-round keeps the original round's doctor. `startedAt` = creation (rounds start `IN_PROGRESS`; there is no start
-endpoint). `endedAt` is set when the round becomes `COMPLETED` (ended, or every review terminal).
+creator if a doctor; for a nurse-created round it is the doctor who starts it (if it was scheduled) or, failing that, the first doctor to resolve a review; a carried-forward
+round keeps the original round's doctor. `startedAt` = creation, or the start of a scheduled round. `endedAt` is set when the round becomes `COMPLETED` (ended, or every review terminal).
 
 **Ids.** Reviews add `roundPublicId`; `PATIENT_REVIEW_COMPLETED` adds `roundPublicId`. **Deprecated (kept):**
 review `roundId` and the event's `roundId` (round internal id) → use `roundPublicId`. A note's `roundId` is the
@@ -82,7 +96,8 @@ Every error uses the body `{"status", "error", "message", "timestamp"}`.
 - A path no endpoint maps (e.g. a collection root with a trailing slash, or a wrong sub-path) → **404**
   `No endpoint <METHOD> <path>`. A wrong HTTP method on a mapped path → 405, unsupported content type → 415,
   malformed JSON → 400.
-- ward-service unreachable during a charge-nurse check (round end, round list) → 503.
+- ward-service unreachable during a charge-nurse check (round start, end, list) → 503. care-task-service unreachable while
+  acknowledging or resolving → 503.
 - Anything unexpected → 500 with a generic message; the exception is logged at ERROR with its stack trace.
 
 ## Environment variables

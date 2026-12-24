@@ -30,12 +30,16 @@ public class Round {
     @Column(updatable = false)
     private UUID createdBy;
 
-    // The doctor running the round: the creator if a doctor, otherwise the first doctor to resolve a review.
+    // The doctor running the round: the creator if a doctor, otherwise the doctor who starts it or, failing that, the first to resolve a review.
     @Column
     private UUID conductedBy;
 
     @Column(updatable = false)
     private Instant createdAt = Instant.now();
+
+    // When a SCHEDULED round is planned for; it still starts only when someone starts it.
+    @Column(updatable = false)
+    private Instant scheduledFor;
 
     @Column
     private Instant startedAt;

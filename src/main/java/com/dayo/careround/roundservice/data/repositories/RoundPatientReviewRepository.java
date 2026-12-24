@@ -18,7 +18,8 @@ public interface RoundPatientReviewRepository extends JpaRepository<RoundPatient
 
     @Query("select r.roundId, r.state, count(r) from RoundPatientReview r where r.roundId in :roundIds group by r.roundId, r.state")
     List<Object[]> countByRoundAndState(@Param("roundIds") Collection<UUID> roundIds);
-    Optional<RoundPatientReview> findByRoundIdAndPatientId(UUID roundId, UUID patientId);
+    // More than one only in rounds from before 11c, when a patient could be listed twice.
+    List<RoundPatientReview> findByRoundIdAndPatientId(UUID roundId, UUID patientId);
 
     // Row lock for a read-check-write of one review. It must be the transaction's first load of that review: Hibernate
     // does not refresh an entity it already holds.
@@ -30,7 +31,12 @@ public interface RoundPatientReviewRepository extends JpaRepository<RoundPatient
     @Query("select r.patientId from RoundPatientReview r where r.id = :id")
     Optional<UUID> findPatientIdById(@Param("id") UUID id);
 
-    // Every review of the round, locked in id order (ending the round).
+    // The ids only, for the same reason.
+    @Query("select distinct r.patientId from RoundPatientReview r where r.roundId = :roundId and r.state in :states")
+    List<UUID> findPatientIdsByRoundIdAndStateIn(@Param("roundId") UUID roundId,
+                                                 @Param("states") Collection<RoundPatientReviewState> states);
+
+    // Every review of the round, locked in id order (starting or ending the round).
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from RoundPatientReview r where r.roundId = :roundId order by r.id")
     List<RoundPatientReview> lockByRoundId(@Param("roundId") UUID roundId);

@@ -76,7 +76,9 @@ class ReviewClosedByDischargeTest {
     void acknowledgingIsRefusedAndWritesNothing() {
         RoundPatientReview r = review(RoundPatientReviewState.DISCHARGED);
 
-        assertThatThrownBy(() -> service.acknowledgeTasks(r.getId())).isInstanceOf(ReviewNotResolvableException.class);
+        UUID task = UUID.randomUUID();
+        when(careTasks.getPendingTaskIds(r.getPatientId())).thenReturn(Set.of(task)); // refused for the review, not the task
+        assertThatThrownBy(() -> service.acknowledgeTasks(r.getId(), Set.of(task), UUID.randomUUID())).isInstanceOf(ReviewNotResolvableException.class);
 
         assertThat(r.isTasksAcknowledged()).isFalse();
         verify(reviews, never()).save(any());
@@ -88,14 +90,14 @@ class ReviewClosedByDischargeTest {
         UUID task = UUID.randomUUID();
         when(careTasks.getPendingTaskIds(r.getPatientId())).thenReturn(Set.of(task));
 
-        service.acknowledgeTasks(r.getId());
+        service.acknowledgeTasks(r.getId(), Set.of(task), UUID.randomUUID());
 
         var order = inOrder(careTasks, reviews);
         order.verify(careTasks).getPendingTaskIds(r.getPatientId());
         order.verify(reviews).findForUpdateById(r.getId());
         order.verify(reviews).save(r);
         verify(reviews, never()).findById(any()); // an earlier load would leave a stale copy in the session
-        assertThat(r.getAcknowledgedTaskIds()).containsExactly(task);
+        assertThat(r.acknowledgedTaskIds()).containsExactly(task);
         assertThat(r.isTasksAcknowledged()).isTrue();
     }
 
@@ -132,9 +134,11 @@ class ReviewClosedByDischargeTest {
     void aResolvedReviewCannotBeAcknowledgedAgain() {
         RoundPatientReview r = review(RoundPatientReviewState.RESOLVED);
 
-        assertThatThrownBy(() -> service.acknowledgeTasks(r.getId())).isInstanceOf(ReviewNotResolvableException.class);
+        UUID task = UUID.randomUUID();
+        when(careTasks.getPendingTaskIds(r.getPatientId())).thenReturn(Set.of(task)); // refused for the review, not the task
+        assertThatThrownBy(() -> service.acknowledgeTasks(r.getId(), Set.of(task), UUID.randomUUID())).isInstanceOf(ReviewNotResolvableException.class);
 
-        assertThat(r.getAcknowledgedTaskIds()).isEmpty();
+        assertThat(r.acknowledgedTaskIds()).isEmpty();
         verify(reviews, never()).save(any());
     }
 
@@ -225,7 +229,9 @@ class ReviewClosedByDischargeTest {
     void theTransactionOpensOnlyAfterTheCallsAndHoldsTheLockTheWriteAndTheEvent() {
         RoundPatientReview r = review(RoundPatientReviewState.PENDING);
 
-        service.acknowledgeTasks(r.getId());
+        UUID task = UUID.randomUUID();
+        when(careTasks.getPendingTaskIds(r.getPatientId())).thenReturn(Set.of(task));
+        service.acknowledgeTasks(r.getId(), Set.of(task), UUID.randomUUID());
         var ack = inOrder(careTasks, transactions, reviews);
         ack.verify(careTasks).getPendingTaskIds(r.getPatientId());
         ack.verify(transactions).getTransaction(any());

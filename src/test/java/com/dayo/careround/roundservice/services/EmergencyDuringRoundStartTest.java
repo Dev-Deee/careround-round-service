@@ -49,8 +49,8 @@ class EmergencyDuringRoundStartTest {
     }
 
     @Test
-    void aNewRoundOpensThePatientInAnEmergencySuspended() {
-        roundService.create(new CreateRoundRequest(UUID.randomUUID(), List.of(ill, well)), UUID.randomUUID(), "DOCTOR");
+    void aNewRoundOpensThePatientInAnEmergencySuspended() { // listed twice: still one review
+        roundService.create(new CreateRoundRequest(UUID.randomUUID(), List.of(ill, well, ill), null), UUID.randomUUID(), "DOCTOR");
         ArgumentCaptor<RoundPatientReview> saved = ArgumentCaptor.forClass(RoundPatientReview.class);
         verify(reviews, times(2)).save(saved.capture());
         assertThat(saved.getAllValues()).extracting(RoundPatientReview::getState)

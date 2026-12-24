@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.controllers;
 
+import com.dayo.careround.roundservice.dto.request.AcknowledgeTasksRequest;
 import com.dayo.careround.roundservice.dto.request.ResolveReviewRequest;
 import com.dayo.careround.roundservice.dto.response.RoundPatientReviewResponse;
 import com.dayo.careround.roundservice.security.CareRoundPrincipal;
@@ -28,8 +29,10 @@ public class RoundPatientReviewController {
 
     @PostMapping("/{reviewId}/acknowledge-tasks")
     @PreAuthorize("hasRole('DOCTOR') or hasRole('NURSE')")
-    public ResponseEntity<Void> acknowledgeTasks(@PathVariable UUID reviewId) {
-        reviewService.acknowledgeTasks(reviewId);
+    public ResponseEntity<Void> acknowledgeTasks(@PathVariable UUID reviewId,
+                                                 @Valid @RequestBody AcknowledgeTasksRequest request,
+                                                 @AuthenticationPrincipal CareRoundPrincipal principal) {
+        reviewService.acknowledgeTasks(reviewId, request.taskIds(), principal.userId());
         return ResponseEntity.noContent().build();
     }
 
