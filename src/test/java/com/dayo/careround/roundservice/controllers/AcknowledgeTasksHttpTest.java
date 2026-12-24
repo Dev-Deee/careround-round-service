@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -61,6 +62,28 @@ class AcknowledgeTasksHttpTest {
     void aRequestWithNeitherBodyNorContentTypeIsRefused() throws Exception {
         mvc.perform(post("/api/v1/reviews/{id}/acknowledge-tasks", review)).andExpect(status().isBadRequest());
         verifyNoInteractions(reviews);
+    }
+
+    private static <C> C secured(C controller) { // with its @PreAuthorize rules applied, as in the running service
+        var factory = new org.springframework.aop.framework.ProxyFactory(controller);
+        factory.setProxyTargetClass(true);
+        factory.addAdvisor(org.springframework.security.authorization.method.AuthorizationManagerBeforeMethodInterceptor.preAuthorize());
+        @SuppressWarnings("unchecked") C proxy = (C) factory.getProxy();
+        return proxy;
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ADMIN,403", "DOCTOR,204", "NURSE,204"})
+    void onlyDoctorsAndNursesAcknowledge(String role, int acknowledged) throws Exception {
+        SecurityContextHolder.getContext().setAuthentication(
+                new TestingAuthenticationToken(new CareRoundPrincipal(caller, role, null, null), null, "ROLE_" + role));
+        MockMvc real = MockMvcBuilders.standaloneSetup(secured(new RoundPatientReviewController(reviews)),
+                        secured(new RoundController(mock(RoundService.class), mock(RoundLifecycleService.class), reviews, mock(ChargeVerificationClient.class))))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).setControllerAdvice(new GlobalExceptionHandler()).build();
+        UUID round = UUID.randomUUID();
+        real.perform(post("/api/v1/reviews/{id}/acknowledge-tasks", review).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"taskIds\":[\"" + task + "\"]}")).andExpect(status().is(acknowledged));
+        real.perform(post("/api/v1/rounds/{r}/patients/{p}/tasks/{t}/acknowledge", round, UUID.randomUUID(), task)).andExpect(status().is(acknowledged));
     }
 
     @Test
