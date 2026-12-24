@@ -174,13 +174,41 @@ class ScheduledRoundTest {
     }
 
     @Test
-    void theRoundStartsWhenPatientServiceDoesNotAnswerAndItIsAskedOnlyOnce() {
-        when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId(), UUID.randomUUID()));
-        var down = TestPatients.down();
-        startWith(down);
-        verify(down, times(1)).lookup(any());
+    void theRoundStartsWhenPatientServiceDoesNotAnswer() {
+        when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId()));
+        startWith(TestPatients.down());
         assertThat(round.getStatus()).isEqualTo(RoundStatus.IN_PROGRESS);
         assertThat(review.getState()).isEqualTo(RoundPatientReviewState.PENDING);
+    }
+
+    @Test
+    void oneUnansweredPatientDoesNotHideTheDischargeOfAnother() {
+        UUID other = UUID.randomUUID();
+        when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(other, review.getPatientId()));
+        var patients = TestPatients.discharged();
+        doThrow(new io.grpc.StatusRuntimeException(io.grpc.Status.INTERNAL)).when(patients).lookup(other);
+        startWith(patients);
+        assertThat(review.getState()).isEqualTo(RoundPatientReviewState.DISCHARGED);
+    }
+
+    @Test
+    void aSlowPatientServiceDoesNotHoldUpTheStart() {
+        when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId()));
+        var patients = TestPatients.discharged();
+        var slow = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService, TestTransactions.direct(), patients);
+        slow.dischargeCheckTime = java.time.Duration.ZERO; // the time is used up
+        slow.startRound(round.getPublicId(), caller, "DOCTOR");
+        verifyNoInteractions(patients);
+        assertThat(round.getStatus()).isEqualTo(RoundStatus.IN_PROGRESS);
+    }
+
+    @Test
+    void aRepeatedStartAsksNobody() {
+        begun();
+        when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId()));
+        var patients = TestPatients.discharged();
+        startWith(patients);
+        verifyNoInteractions(patients);
     }
 
     @Test
@@ -318,16 +346,20 @@ class ScheduledRoundTest {
     }
 
     @Test
-    void wardServiceIsAskedBeforeTheTransactionOpens() {
+    void otherServicesAreAskedBeforeTheTransactionOpens() {
         var manager = mock(org.springframework.transaction.PlatformTransactionManager.class);
         when(charge.isActiveChargeNurse(any(), any())).thenReturn(true);
+        var patients = TestPatients.admitted();
+        when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId()));
         new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService,
-                new org.springframework.transaction.support.TransactionTemplate(manager), TestPatients.admitted()).startRound(round.getPublicId(), caller, "NURSE");
-        var order = inOrder(charge, manager, reviews, rounds);
+                new org.springframework.transaction.support.TransactionTemplate(manager), patients).startRound(round.getPublicId(), caller, "NURSE");
+        var order = inOrder(charge, patients, manager, reviews, rounds);
         order.verify(charge).isActiveChargeNurse(any(), any());
+        order.verify(patients).lookup(review.getPatientId());
         order.verify(manager).getTransaction(any());
         order.verify(reviews).lockByRoundId(round.getId());
         order.verify(rounds).findForUpdateById(round.getId());
+        verify(patients, times(1)).lookup(any()); // and not again inside it
         order.verify(manager).commit(any());
     }
 

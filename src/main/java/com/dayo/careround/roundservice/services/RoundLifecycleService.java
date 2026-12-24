@@ -39,6 +39,9 @@ public class RoundLifecycleService {
     private final TransactionTemplate transactionTemplate;
     private final PatientVerificationClient patientVerificationClient;
 
+    // No new lookup begins after this; one takes 5 s at most, so a start stays well within the gateway's 30 s.
+    java.time.Duration dischargeCheckTime = java.time.Duration.ofSeconds(5);
+
     /**
      * Starts a SCHEDULED round: a doctor, or the ward's active charge nurse. Starting it again changes nothing. A patient
      * with an active emergency is SUSPENDED, as if the emergency had been declared during the round. One who was discharged
@@ -52,15 +55,25 @@ public class RoundLifecycleService {
         return transactionTemplate.execute(tx -> startLocked(key, callerUserId, callerRole, discharged));
     }
 
-    // Without an answer the round starts anyway: resolving asks patient-service again.
+    // Patients nobody could be asked about in time stay on the round: resolving asks patient-service again.
     private Set<UUID> dischargedPatients(UUID roundId) {
         Set<UUID> discharged = new HashSet<>();
-        try {
-            for (UUID patientId : reviewRepository.findPatientIdsByRoundIdAndStateIn(roundId, OPEN)) {
-                if (PatientVerificationClient.isDischarged(patientVerificationClient.lookup(patientId))) discharged.add(patientId);
+        if (!roundRepository.neverStarted(roundId)) return discharged; // a repeated start changes nothing
+        long begin = System.nanoTime();
+        int unanswered = 0;
+        for (UUID patientId : reviewRepository.findPatientIdsByRoundIdAndStateIn(roundId, OPEN)) {
+            if (System.nanoTime() - begin >= dischargeCheckTime.toNanos()) {
+                unanswered++;
+                continue;
             }
-        } catch (io.grpc.StatusRuntimeException e) {
-            log.warn("Round {} started WITHOUT the full discharge check: patient-service did not answer ({})", roundId, e.getStatus().getCode());
+            try {
+                if (PatientVerificationClient.isDischarged(patientVerificationClient.lookup(patientId))) discharged.add(patientId);
+            } catch (io.grpc.StatusRuntimeException e) {
+                unanswered++;
+            }
+        }
+        if (unanswered > 0) {
+            log.warn("Round {} started WITHOUT the discharge check for {} patient(s): patient-service did not answer in time", roundId, unanswered);
         }
         return discharged;
     }
