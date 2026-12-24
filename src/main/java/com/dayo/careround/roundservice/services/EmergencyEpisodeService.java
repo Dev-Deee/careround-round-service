@@ -44,7 +44,7 @@ public class EmergencyEpisodeService {
     @Transactional
     public EmergencyEpisodeResponse declare(UUID declaredBy, DeclareEmergencyRequest request) {
         UUID wardId = verifyPatientAndGetWard(request.patientId());
-        access.openWithoutReason(request.patientId(), wardId);
+        access.openForEmergency(request.patientId(), wardId);
 
         emergencyEpisodeRepository.lockPatient(request.patientId());
         emergencyEpisodeRepository.findByPatientIdAndResolvedAtIsNull(request.patientId())
@@ -88,7 +88,7 @@ public class EmergencyEpisodeService {
         EmergencyEpisode episode = emergencyEpisodeRepository.findById(episodeId)
                 .orElseThrow(() -> new EmergencyEpisodeNotFoundException("No emergency episode with that id"));
 
-        access.openWithoutReason(patientId, episode.getWardId());
+        access.openForEmergency(patientId, episode.getWardId());
         if (episode.getResolvedAt() != null) {
             access.read("EMERGENCY", episodeId, patientId);
             return toResponse(episode); // already resolved — idempotent no-op, not an error
@@ -111,7 +111,7 @@ public class EmergencyEpisodeService {
         EmergencyEpisode episode = emergencyEpisodeRepository
                 .findByPatientIdAndResolvedAtIsNull(patientId)
                 .orElseThrow(() -> new EmergencyEpisodeNotFoundException("No active emergency for this patient"));
-        access.openWithoutReason(patientId, episode.getWardId());
+        access.openForEmergency(patientId, episode.getWardId());
         access.read("EMERGENCY", episode.getId(), patientId);
         return toResponse(episode);
     }

@@ -46,6 +46,7 @@ class EveryEndpointIsAuditedTest {
     // Nothing about a patient, with the reason.
     private static final Set<String> EXEMPT = Set.of(
             "AuditController.list",
+            "AuditController.missed",
             "AuditController.verify",
             "RoundController.list",
             "RoundController.getByPublicId");
@@ -53,10 +54,6 @@ class EveryEndpointIsAuditedTest {
     // These ask inside the service, where the patient is known; tested there.
     private static final Set<String> IN_THE_SERVICE = Set.of(
             "NoteController.create",
-            "NoteController.updateDraft",
-            "NoteController.commit",
-            "NoteController.addAddendum",
-            "NoteController.getAddenda",
             "EmergencyEpisodeController.declare",
             "EmergencyEpisodeController.resolve",
             "EmergencyEpisodeController.getActive");
@@ -73,7 +70,7 @@ class EveryEndpointIsAuditedTest {
             var parameters = controller.getConstructors()[0].getParameterTypes();
             Object[] parts = Arrays.stream(parameters).map(type -> mock(type, call -> {
                 String what = call.getMethod().getDeclaringClass().getSimpleName() + "." + call.getMethod().getName();
-                if (what.matches("PatientAccess[.](open|openWard|readWard|openWithoutReason)|RoundAccess[.](open|read)")) {
+                if (what.matches("PatientAccess[.](open|openWard|readWard|openWithoutReason)|(RoundAccess|NoteService)[.](open|read)")) {
                     asked[0] = true;
                     throw new Asked();
                 }
