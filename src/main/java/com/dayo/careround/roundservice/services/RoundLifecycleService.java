@@ -63,6 +63,7 @@ public class RoundLifecycleService {
         if (!roundRepository.neverStarted(roundId)) return discharged; // a repeated start changes nothing
         long begin = System.nanoTime();
         int unanswered = 0;
+        String failure = "out of time";
         for (UUID patientId : reviewRepository.findPatientIdsByRoundIdAndStateIn(roundId, OPEN)) {
             if (System.nanoTime() - begin >= dischargeCheckTime.toNanos()) {
                 unanswered++;
@@ -71,11 +72,12 @@ public class RoundLifecycleService {
             try {
                 if (PatientVerificationClient.isDischarged(patientVerificationClient.lookup(patientId))) discharged.add(patientId);
             } catch (io.grpc.StatusRuntimeException e) {
+                failure = e.getStatus().getCode().toString();
                 unanswered++;
             }
         }
         if (unanswered > 0) {
-            log.warn("Round {} started WITHOUT the discharge check for {} patient(s): patient-service did not answer in time", roundId, unanswered);
+            log.warn("Round {} started WITHOUT the discharge check for {} patient(s): patient-service did not answer in time ({})", roundId, unanswered, failure);
         }
         return discharged;
     }

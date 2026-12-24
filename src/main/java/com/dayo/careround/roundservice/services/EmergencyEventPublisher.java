@@ -1,5 +1,10 @@
 package com.dayo.careround.roundservice.services;
 
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import com.dayo.careround.roundservice.data.models.OutboxEvent;
 import com.dayo.careround.roundservice.data.models.enums.OutboxStatus;
 import com.dayo.careround.roundservice.data.repositories.OutboxEventRepository;
@@ -28,6 +33,8 @@ public class EmergencyEventPublisher {
     private static final int BATCH_SIZE = 100;
     private static final long REJECTED_RETRY_SECONDS = 60;
     private static final long ODD_RETRY_SECONDS = 5;
+    private static final long CONFIRM_SECONDS = 10;
+    private static final long WARN_AGAIN_SECONDS = 60;
 
     private final OutboxEventRepository outboxEventRepository;
     private final KafkaEventSender kafkaEventSender;
@@ -39,14 +46,24 @@ public class EmergencyEventPublisher {
         return t;
     });
 
+    // On its own as well: a send to a silent broker is exactly when the warning is due.
+    private final ScheduledExecutorService watch = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "emergency-watch");
+        t.setDaemon(true);
+        return t;
+    });
+    private final Map<UUID, Instant> warned = new HashMap<>(); // only that thread uses it
+
     @PostConstruct
     void start() {
         thread.scheduleWithFixedDelay(this::poll, 1, 1, TimeUnit.SECONDS);
+        watch.scheduleWithFixedDelay(this::warnOfUnconfirmed, 1, 1, TimeUnit.SECONDS);
     }
 
     @PreDestroy
     void stop() {
         thread.shutdownNow();
+        watch.shutdownNow();
     }
 
     void poll() {
@@ -81,6 +98,24 @@ public class EmergencyEventPublisher {
             outboxEventRepository.save(event);
             // Each further failure would cost a new emergency about twenty seconds. In a second the untried ones are read first.
             if (result == KafkaEventSender.Result.UNAVAILABLE) return;
+        }
+    }
+
+    /** Ten seconds after it was declared an emergency has to be with Kafka. If not, somebody must know: at once, then every minute. */
+    void warnOfUnconfirmed() {
+        try {
+            Instant now = Instant.now();
+            List<OutboxEvent> waiting = outboxEventRepository.findUnconfirmed(OutboxStatus.PENDING, TOPIC, now.minusSeconds(CONFIRM_SECONDS), PageRequest.of(0, BATCH_SIZE));
+            warned.keySet().retainAll(waiting.stream().map(OutboxEvent::getId).toList());
+            for (OutboxEvent event : waiting) {
+                Instant last = warned.get(event.getId());
+                if (last != null && last.plusSeconds(WARN_AGAIN_SECONDS).isAfter(now)) continue;
+                warned.put(event.getId(), now);
+                log.error("EMERGENCY NOT CONFIRMED: Kafka has not confirmed {} after {} s. The ward may NOT have been alerted: tell them directly",
+                        event.getIdempotencyKey(), Duration.between(event.getCreatedAt(), now).toSeconds());
+            }
+        } catch (Throwable e) { // would end the schedule for good
+            log.error("Could not check whether declared emergencies reached Kafka: {}", e.toString());
         }
     }
 
