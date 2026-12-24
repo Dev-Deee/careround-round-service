@@ -43,7 +43,7 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   `POST /api/v1/rounds/{publicId}/start` (doctor, or the ward's active charge nurse; repeatable; `COMPLETED` → 409).
   Nothing starts by itself at the planned time.
 - Before the start its reviews cannot be acknowledged, given a note or resolved (409). A patient discharged meanwhile is
-  closed as in any round; one with an active emergency is `SUSPENDED` at the start. `/end` cancels a round never started.
+  closed as in any round (the start also asks patient-service, and goes ahead with a WARN line if it does not answer); one with an active emergency is `SUSPENDED` at the start. `/end` cancels a round never started.
 - `POST /api/v1/reviews/{id}/acknowledge-tasks` `{"taskIds": [...]}`, or for one task
   `POST /api/v1/rounds/{publicId}/patients/{patientId}/tasks/{taskId}/acknowledge`. Every task is named; the server never
   expands "all" (missing, empty or misspelled list → 400). A task that is not pending for this patient → 409. Each
@@ -61,7 +61,7 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 
 **Round fields added:** `createdBy`, `conductedBy`, `createdAt`, `startedAt`, `endedAt`, `reviewCounts`
 `{pending, suspended, resolved}` (carried-forward / discharged reviews are not counted). `conductedBy` is the
-creator if a doctor; for a nurse-created round it is the first doctor to resolve a review; a carried-forward
+creator if a doctor; for a nurse-created round it is the doctor who starts it (if it was scheduled) or, failing that, the first doctor to resolve a review; a carried-forward
 round keeps the original round's doctor. `startedAt` = creation, or the start of a scheduled round. `endedAt` is set when the round becomes `COMPLETED` (ended, or every review terminal).
 
 **Ids.** Reviews add `roundPublicId`; `PATIENT_REVIEW_COMPLETED` adds `roundPublicId`. **Deprecated (kept):**
@@ -96,7 +96,8 @@ Every error uses the body `{"status", "error", "message", "timestamp"}`.
 - A path no endpoint maps (e.g. a collection root with a trailing slash, or a wrong sub-path) → **404**
   `No endpoint <METHOD> <path>`. A wrong HTTP method on a mapped path → 405, unsupported content type → 415,
   malformed JSON → 400.
-- ward-service unreachable during a charge-nurse check (round end, round list) → 503.
+- ward-service unreachable during a charge-nurse check (round start, end, list) → 503. care-task-service unreachable while
+  acknowledging or resolving → 503.
 - Anything unexpected → 500 with a generic message; the exception is logged at ERROR with its stack trace.
 
 ## Environment variables

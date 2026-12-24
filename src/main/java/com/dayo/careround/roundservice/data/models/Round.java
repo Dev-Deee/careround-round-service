@@ -30,7 +30,7 @@ public class Round {
     @Column(updatable = false)
     private UUID createdBy;
 
-    // The doctor running the round: the creator if a doctor, otherwise the first doctor to resolve a review.
+    // The doctor running the round: the creator if a doctor, otherwise the doctor who starts it or, failing that, the first to resolve a review.
     @Column
     private UUID conductedBy;
 
