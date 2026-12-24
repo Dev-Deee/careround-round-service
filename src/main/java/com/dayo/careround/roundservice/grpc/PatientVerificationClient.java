@@ -27,6 +27,12 @@ public class PatientVerificationClient {
         return "DISCHARGED".equals(patient.getStatus());
     }
 
+    // The ward an access is judged by: the patient's own, or the one they were discharged from. Null if unknown.
+    public static UUID lastWard(PatientExistsResponse patient) {
+        String ward = patient.getLastWardId().isEmpty() ? patient.getWardId() : patient.getLastWardId();
+        return ward.isEmpty() ? null : UUID.fromString(ward);
+    }
+
     // exists plus the patient's ward_id (empty when the patient does not exist).
     public PatientExistsResponse lookup(UUID patientId) {
         PatientExistsRequest request = PatientExistsRequest.newBuilder()

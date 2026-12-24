@@ -38,11 +38,11 @@ class DischargedPatientRefusalTest {
     private final UUID patient = UUID.randomUUID(), doctor = UUID.randomUUID();
 
     private NoteService noteService(PatientVerificationClient patients) {
-        return new NoteService(notes, addenda, reviewService, rounds, patients, episodes);
+        return new NoteService(notes, addenda, reviewService, rounds, patients, episodes, com.dayo.careround.roundservice.TestTransactions.direct(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class), mock(com.dayo.careround.roundservice.audit.PatientWards.class));
     }
 
     private EmergencyEpisodeService emergencies(PatientVerificationClient patients) {
-        return new EmergencyEpisodeService(episodes, reviewService, outbox, new ObjectMapper(), patients);
+        return new EmergencyEpisodeService(episodes, reviewService, outbox, new ObjectMapper(), patients, mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     }
 
     private CreateNoteRequest request(NoteContext context) {
@@ -173,7 +173,7 @@ class DischargedPatientRefusalTest {
         WardVerificationClient wards = mock(WardVerificationClient.class);
         when(wards.wardExists(any())).thenReturn(true);
         when(rounds.save(any())).thenAnswer(i -> { ((com.dayo.careround.roundservice.data.models.Round) i.getArgument(0)).setId(UUID.randomUUID()); return i.getArgument(0); });
-        return new RoundService(rounds, reviews, patients, wards, mock(EmergencyEpisodeRepository.class));
+        return new RoundService(rounds, reviews, patients, wards, mock(EmergencyEpisodeRepository.class), mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     }
 
     @Test

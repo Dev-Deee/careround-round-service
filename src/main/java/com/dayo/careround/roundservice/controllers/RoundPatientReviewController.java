@@ -1,5 +1,8 @@
 package com.dayo.careround.roundservice.controllers;
 
+import com.dayo.careround.roundservice.services.RoundAccess;
+import com.dayo.careround.roundservice.audit.PatientAccess;
+import com.dayo.careround.roundservice.audit.PatientWards;
 import com.dayo.careround.roundservice.dto.request.AcknowledgeTasksRequest;
 import com.dayo.careround.roundservice.dto.request.ResolveReviewRequest;
 import com.dayo.careround.roundservice.dto.response.RoundPatientReviewResponse;
@@ -21,9 +24,18 @@ import java.util.UUID;
 public class RoundPatientReviewController {
 
     private final RoundPatientReviewService reviewService;
+    private final RoundAccess roundAccess;
+    private final PatientAccess access;
+    private final PatientWards wards;
+
+    private UUID open(UUID patientId) {
+        access.open(patientId, wards.wardOf(patientId));
+        return patientId;
+    }
 
     @GetMapping
     public ResponseEntity<List<RoundPatientReviewResponse>> getByRound(@RequestParam UUID roundPublicId) {
+        roundAccess.read(roundPublicId);
         return ResponseEntity.ok(reviewService.getByRoundPublicId(roundPublicId));
     }
 
@@ -32,6 +44,7 @@ public class RoundPatientReviewController {
     public ResponseEntity<Void> acknowledgeTasks(@PathVariable UUID reviewId,
                                                  @Valid @RequestBody AcknowledgeTasksRequest request,
                                                  @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(reviewService.patientOf(reviewId));
         reviewService.acknowledgeTasks(reviewId, request.taskIds(), principal.userId());
         return ResponseEntity.noContent().build();
     }
@@ -42,6 +55,7 @@ public class RoundPatientReviewController {
             @PathVariable UUID reviewId,
             @Valid @RequestBody ResolveReviewRequest request,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(reviewService.patientOf(reviewId));
         return ResponseEntity.ok(reviewService.resolve(reviewId, principal.userId(), request));
     }
 }

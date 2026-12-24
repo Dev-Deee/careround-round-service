@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.audit.PatientAccess;
 import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
 import com.dayo.careround.roundservice.data.models.EmergencyEpisode;
 import com.dayo.careround.roundservice.data.models.OutboxEvent;
@@ -38,10 +39,12 @@ public class EmergencyEpisodeService {
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
     private final PatientVerificationClient patientVerificationClient;
+    private final PatientAccess access;
 
     @Transactional
     public EmergencyEpisodeResponse declare(UUID declaredBy, DeclareEmergencyRequest request) {
         UUID wardId = verifyPatientAndGetWard(request.patientId());
+        access.openForEmergency(request.patientId(), wardId);
 
         emergencyEpisodeRepository.lockPatient(request.patientId());
         emergencyEpisodeRepository.findByPatientIdAndResolvedAtIsNull(request.patientId())
@@ -67,6 +70,7 @@ public class EmergencyEpisodeService {
             throw new DuplicateEmergencyException("This emergency declaration was already processed");
         }
 
+        access.wrote("DECLARE", "EMERGENCY", episode.getId(), episode.getPatientId());
         publishEmergencyDeclared(episode);
 
         reviewService.suspendForEmergency(request.patientId());
@@ -84,7 +88,9 @@ public class EmergencyEpisodeService {
         EmergencyEpisode episode = emergencyEpisodeRepository.findById(episodeId)
                 .orElseThrow(() -> new EmergencyEpisodeNotFoundException("No emergency episode with that id"));
 
+        access.openForEmergency(patientId, episode.getWardId());
         if (episode.getResolvedAt() != null) {
+            access.read("EMERGENCY", episodeId, patientId);
             return toResponse(episode); // already resolved — idempotent no-op, not an error
         }
 
@@ -93,6 +99,7 @@ public class EmergencyEpisodeService {
         // Flushed before the suspended reviews are read, in a statement that sees what others committed meanwhile.
         emergencyEpisodeRepository.saveAndFlush(episode);
 
+        access.wrote("STABILIZE", "EMERGENCY", episode.getId(), patientId);
         publishEmergencyResolved(episode);
 
         reviewService.reopenAfterStabilization(episode.getPatientId());
@@ -104,6 +111,8 @@ public class EmergencyEpisodeService {
         EmergencyEpisode episode = emergencyEpisodeRepository
                 .findByPatientIdAndResolvedAtIsNull(patientId)
                 .orElseThrow(() -> new EmergencyEpisodeNotFoundException("No active emergency for this patient"));
+        access.openForEmergency(patientId, episode.getWardId());
+        access.read("EMERGENCY", episode.getId(), patientId);
         return toResponse(episode);
     }
 

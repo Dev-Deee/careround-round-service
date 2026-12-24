@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.audit.PatientAccess;
 import com.dayo.careround.roundservice.data.models.TaskAcknowledgement;
 import com.dayo.careround.roundservice.dto.response.TaskAcknowledgementResponse;
 import com.dayo.careround.roundservice.exception.PatientServiceUnavailableException;
@@ -55,6 +56,7 @@ public class RoundPatientReviewService {
     private final CareTaskQueryClient careTaskQueryClient;
     private final PatientVerificationClient patientVerificationClient;
     private final TransactionTemplate transactionTemplate;
+    private final PatientAccess access;
     public List<RoundPatientReviewResponse> getByRoundPublicId(UUID roundPublicId) {
         Round round = roundRepository.findByPublicId(roundPublicId)
                 .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
@@ -94,6 +96,7 @@ public class RoundPatientReviewService {
             fresh.forEach(id -> review.getTaskAcknowledgements().add(new TaskAcknowledgement(id, staffId, now)));
             review.setTasksAcknowledged(review.acknowledgedTaskIds().containsAll(pending));
             reviewRepository.save(review);
+            fresh.forEach(id -> access.wrote("ACKNOWLEDGE", "CARE_TASK", id, patientId));
         });
     }
 
@@ -129,6 +132,7 @@ public class RoundPatientReviewService {
         requireStarted(review);
         review.setClinicalNoteId(note.getId());
         reviewRepository.save(review);
+        wrote("ATTACH_NOTE", review);
     }
 
     /**
@@ -171,6 +175,7 @@ public class RoundPatientReviewService {
         // Written now, before the round is locked: a discharge locks the review and then the round, so the opposite
         // order here could deadlock with it.
         reviewRepository.saveAndFlush(review);
+        wrote("RESOLVE", review);
         // Locked at its first load: the whole row is written back, so a stale copy would undo a round just ended.
         roundRepository.findForUpdateById(review.getRoundId())
                 .filter(round -> round.getConductedBy() == null)
@@ -192,6 +197,7 @@ public class RoundPatientReviewService {
                 .forEach(review -> {
                     review.setState(RoundPatientReviewState.SUSPENDED);
                     reviewRepository.save(review);
+                    wrote("SUSPEND", review);
                 });
     }
 
@@ -215,6 +221,7 @@ public class RoundPatientReviewService {
         pending.stream().filter(r -> inEmergency.contains(r.getPatientId())).forEach(r -> {
             r.setState(RoundPatientReviewState.SUSPENDED);
             reviewRepository.save(r);
+            wrote("SUSPEND", r);
         });
     }
 
@@ -228,6 +235,7 @@ public class RoundPatientReviewService {
                 .forEach(review -> {
                     review.setState(RoundPatientReviewState.PENDING);
                     reviewRepository.save(review);
+                    wrote("REOPEN", review);
                 });
     }
 
@@ -244,6 +252,7 @@ public class RoundPatientReviewService {
         for (RoundPatientReview review : open) {
             review.setState(RoundPatientReviewState.DISCHARGED);
             reviewRepository.saveAndFlush(review);
+            wrote("CLOSE_DISCHARGED", review);
             rounds.add(review.getRoundId());
         }
         for (UUID roundId : rounds) {
@@ -270,14 +279,17 @@ public class RoundPatientReviewService {
 
         review.setState(RoundPatientReviewState.CARRIED_FORWARD);
         reviewRepository.saveAndFlush(review);
+        wrote("CARRY_FORWARD", review);
 
         RoundPatientReview freshReview = new RoundPatientReview();
         freshReview.setRoundId(newRoundId);
         freshReview.setPatientId(review.getPatientId());
+        freshReview.setPatientWardId(review.getPatientWardId());
         // Still in the emergency that suspended it: suspended in the new round too. Stabilizing waits for this review's lock.
         freshReview.setState(emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(review.getPatientId())
                 ? RoundPatientReviewState.SUSPENDED : RoundPatientReviewState.PENDING);
         reviewRepository.save(freshReview);
+        wrote("CREATE", freshReview);
     }
 
     // The discharge event takes a few seconds to close the review; until then patient-service already knows. Without its
@@ -301,6 +313,16 @@ public class RoundPatientReviewService {
         if (roundRepository.neverStarted(review.getRoundId())) {
             throw new ReviewNotResolvableException("This round was not started");
         }
+    }
+
+    private void wrote(String action, RoundPatientReview review) {
+        access.wrote(action, "REVIEW", review.getId(), review.getPatientId());
+    }
+
+    // Whose review it is, before it is opened. 404 for an unknown one.
+    public UUID patientOf(UUID reviewId) {
+        return reviewRepository.findPatientIdById(reviewId)
+                .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
     }
 
     private RoundPatientReview lockOrThrow(UUID reviewId) {

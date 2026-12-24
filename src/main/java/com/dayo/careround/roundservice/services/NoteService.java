@@ -1,5 +1,8 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.audit.PatientAccess;
+import com.dayo.careround.roundservice.audit.PatientWards;
+import org.springframework.transaction.support.TransactionTemplate;
 import lombok.extern.slf4j.Slf4j;
 import io.grpc.StatusRuntimeException;
 import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
@@ -42,6 +45,9 @@ public class NoteService {
     private final RoundRepository roundRepository;
     private final PatientVerificationClient patientVerificationClient;
     private final EmergencyEpisodeRepository emergencyEpisodeRepository;
+    private final TransactionTemplate transactionTemplate;
+    private final PatientAccess access;
+    private final PatientWards wards;
 
     // Not one transaction: patient-service is asked first and only the save needs the database.
     public NoteResponse create(UUID authorId, CreateNoteRequest request) {
@@ -58,8 +64,31 @@ public class NoteService {
         note.setContent(request.content());
         note.setStatus(NoteStatus.DRAFT);
 
-        noteRepository.save(note);
+        transactionTemplate.executeWithoutResult(tx -> {
+            noteRepository.save(note);
+            wrote("CREATE", note);
+        });
         return toResponse(note);
+    }
+
+    /** An existing note, before it is read or changed. */
+    public UUID open(UUID noteId) {
+        Note note = findOrThrow(noteId);
+        open(note.getPatientId(), note.getContext(), wards.wardOf(note.getPatientId()));
+        return note.getPatientId();
+    }
+
+    // An EMERGENCY note needs no typed reason while the emergency lasts.
+    private void open(UUID patientId, NoteContext context, UUID wardId) {
+        if (context == NoteContext.EMERGENCY && emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(patientId)) {
+            access.openForActiveEmergency(patientId, wardId);
+        } else {
+            access.open(patientId, wardId);
+        }
+    }
+
+    private void wrote(String action, Note note) {
+        access.wrote(action, "NOTE", note.getId(), note.getPatientId());
     }
 
     @Transactional
@@ -74,6 +103,7 @@ public class NoteService {
 
         note.setContent(request.content());
         noteRepository.save(note);
+        wrote("UPDATE", note);
         return toResponse(note);
     }
 
@@ -94,6 +124,7 @@ public class NoteService {
         note.setStatus(NoteStatus.COMMITTED);
         note.setCommittedAt(Instant.now());
         noteRepository.save(note);
+        wrote("COMMIT", note);
 
         if (reviewId != null) {
             reviewService.attachNote(reviewId, note);
@@ -115,6 +146,7 @@ public class NoteService {
         addendum.setAuthorId(authorId);
         addendum.setContent(request.content());
         noteAddendumRepository.save(addendum);
+        access.wrote("ADD_ADDENDUM", "NOTE", noteId, note.getPatientId());
 
         return toAddendumResponse(addendum);
     }
@@ -143,9 +175,11 @@ public class NoteService {
         } catch (StatusRuntimeException e) {
             log.warn("Note for patient {} accepted WITHOUT the discharge check: patient-service did not answer ({})",
                     request.patientId(), e.getStatus().getCode());
+            open(request.patientId(), request.context(), null);
             return;
         }
         if (!patient.getExists()) throw new PatientNotFoundException("No patient with id " + request.patientId() + " exists");
+        open(request.patientId(), request.context(), PatientVerificationClient.lastWard(patient));
         if (!PatientVerificationClient.isDischarged(patient)) return;
         if (request.context() == NoteContext.EMERGENCY
                 && emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(request.patientId())) return;

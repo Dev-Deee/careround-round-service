@@ -1,5 +1,7 @@
 package com.dayo.careround.roundservice.controllers;
 
+import com.dayo.careround.roundservice.audit.PatientAccess;
+import com.dayo.careround.roundservice.audit.PatientWards;
 import com.dayo.careround.roundservice.dto.request.AddNoteAddendumRequest;
 import com.dayo.careround.roundservice.dto.request.CreateNoteRequest;
 import com.dayo.careround.roundservice.dto.request.UpdateNoteContentRequest;
@@ -24,6 +26,13 @@ import java.util.UUID;
 public class NoteController {
 
     private final NoteService noteService;
+    private final PatientAccess access;
+    private final PatientWards wards;
+
+    private UUID open(UUID patientId) {
+        access.open(patientId, wards.wardOf(patientId));
+        return patientId;
+    }
 
     @PostMapping
     @PreAuthorize("hasRole('DOCTOR')")
@@ -39,6 +48,7 @@ public class NoteController {
             @PathVariable UUID noteId,
             @Valid @RequestBody UpdateNoteContentRequest request,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        noteService.open(noteId);
         return ResponseEntity.ok(noteService.updateDraft(noteId, principal.userId(), request));
     }
 
@@ -48,6 +58,7 @@ public class NoteController {
             @PathVariable UUID noteId,
             @RequestParam(required = false) UUID reviewId,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        noteService.open(noteId);
         return ResponseEntity.ok(noteService.commit(noteId, principal.userId(), reviewId));
     }
 
@@ -57,6 +68,7 @@ public class NoteController {
             @PathVariable UUID noteId,
             @Valid @RequestBody AddNoteAddendumRequest request,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        noteService.open(noteId);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(noteService.addAddendum(noteId, principal.userId(), request));
     }
@@ -64,11 +76,13 @@ public class NoteController {
     @GetMapping
     public ResponseEntity<List<NoteResponse>> getByPatient(@RequestParam UUID patientId,
                                                            @AuthenticationPrincipal CareRoundPrincipal principal) {
+        access.read("NOTE", null, open(patientId));
         return ResponseEntity.ok(noteService.getByPatient(patientId, principal.userId()));
     }
 
     @GetMapping("/{noteId}/addenda")
     public ResponseEntity<List<NoteAddendumResponse>> getAddenda(@PathVariable UUID noteId) {
+        access.read("NOTE", noteId, noteService.open(noteId));
         return ResponseEntity.ok(noteService.getAddenda(noteId));
     }
 }
