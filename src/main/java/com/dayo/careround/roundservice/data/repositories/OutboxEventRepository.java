@@ -21,6 +21,9 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
             + "order by e.attempts, e.createdAt") // a new one goes before one that has failed
     List<OutboxEvent> findDueOfType(@Param("status") OutboxStatus status, @Param("now") Instant now, @Param("type") String type, Pageable pageable);
 
+    @Query("select e from OutboxEvent e where e.status = :status and e.eventType = :type and e.createdAt <= :before order by e.createdAt")
+    List<OutboxEvent> findUnconfirmed(@Param("status") OutboxStatus status, @Param("type") String type, @Param("before") Instant before, Pageable pageable);
+
     boolean existsByIdempotencyKey(String idempotencyKey);
     List<OutboxEvent>findByStatus(OutboxStatus status);
 }

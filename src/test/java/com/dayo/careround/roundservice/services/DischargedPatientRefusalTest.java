@@ -71,6 +71,17 @@ class DischargedPatientRefusalTest {
     }
 
     @Test
+    void nobodyWritesANoteForAPatientWhoDoesNotExist() {
+        PatientVerificationClient unknown = mock(PatientVerificationClient.class);
+        when(unknown.lookup(any())).thenReturn(com.dayo.careround.patientservice.grpc.PatientExistsResponse.newBuilder().setExists(false).build());
+        for (NoteContext context : NoteContext.values()) {
+            assertThatThrownBy(() -> noteService(unknown).create(doctor, request(context)))
+                    .isInstanceOf(com.dayo.careround.roundservice.exception.PatientNotFoundException.class);
+        }
+        verifyNoInteractions(notes);
+    }
+
+    @Test
     void aNoteIsAcceptedForAnAdmittedPatientAndWhenPatientServiceIsDown() {
         noteService(TestPatients.admitted()).create(doctor, request(NoteContext.ROUND));
         noteService(TestPatients.down()).create(doctor, request(NoteContext.ROUND));

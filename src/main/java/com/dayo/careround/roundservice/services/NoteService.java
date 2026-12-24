@@ -7,6 +7,7 @@ import com.dayo.careround.roundservice.data.models.enums.NoteContext;
 import com.dayo.careround.roundservice.data.repositories.EmergencyEpisodeRepository;
 import com.dayo.careround.roundservice.grpc.PatientVerificationClient;
 import com.dayo.careround.roundservice.exception.PatientDischargedException;
+import com.dayo.careround.roundservice.exception.PatientNotFoundException;
 import com.dayo.careround.roundservice.data.models.Note;
 import com.dayo.careround.roundservice.data.models.NoteAddendum;
 import com.dayo.careround.roundservice.data.models.enums.NoteStatus;
@@ -144,6 +145,7 @@ public class NoteService {
                     request.patientId(), e.getStatus().getCode());
             return;
         }
+        if (!patient.getExists()) throw new PatientNotFoundException("No patient with id " + request.patientId() + " exists");
         if (!PatientVerificationClient.isDischarged(patient)) return;
         if (request.context() == NoteContext.EMERGENCY
                 && emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(request.patientId())) return;
