@@ -32,8 +32,8 @@ class AcknowledgeTasksHttpTest {
     private final RoundPatientReviewService reviews = mock(RoundPatientReviewService.class);
     private final UUID caller = UUID.randomUUID(), review = UUID.randomUUID(), task = UUID.randomUUID();
     private final MockMvc mvc = MockMvcBuilders
-            .standaloneSetup(new RoundPatientReviewController(reviews), new RoundController(mock(RoundService.class),
-                    mock(RoundLifecycleService.class), reviews, mock(ChargeVerificationClient.class)))
+            .standaloneSetup(new RoundPatientReviewController(reviews, mock(com.dayo.careround.roundservice.services.RoundService.class), mock(com.dayo.careround.roundservice.audit.PatientAccess.class), mock(com.dayo.careround.roundservice.audit.PatientWards.class)), new RoundController(mock(RoundService.class),
+                    mock(RoundLifecycleService.class), reviews, mock(ChargeVerificationClient.class), mock(com.dayo.careround.roundservice.audit.PatientAccess.class), mock(com.dayo.careround.roundservice.audit.PatientWards.class)))
             .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
             .setControllerAdvice(new GlobalExceptionHandler()).build();
 
@@ -77,8 +77,8 @@ class AcknowledgeTasksHttpTest {
     void onlyDoctorsAndNursesAcknowledge(String role, int acknowledged) throws Exception {
         SecurityContextHolder.getContext().setAuthentication(
                 new TestingAuthenticationToken(new CareRoundPrincipal(caller, role, null, null), null, "ROLE_" + role));
-        MockMvc real = MockMvcBuilders.standaloneSetup(secured(new RoundPatientReviewController(reviews)),
-                        secured(new RoundController(mock(RoundService.class), mock(RoundLifecycleService.class), reviews, mock(ChargeVerificationClient.class))))
+        MockMvc real = MockMvcBuilders.standaloneSetup(secured(new RoundPatientReviewController(reviews, mock(com.dayo.careround.roundservice.services.RoundService.class), mock(com.dayo.careround.roundservice.audit.PatientAccess.class), mock(com.dayo.careround.roundservice.audit.PatientWards.class))),
+                        secured(new RoundController(mock(RoundService.class), mock(RoundLifecycleService.class), reviews, mock(ChargeVerificationClient.class), mock(com.dayo.careround.roundservice.audit.PatientAccess.class), mock(com.dayo.careround.roundservice.audit.PatientWards.class))))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).setControllerAdvice(new GlobalExceptionHandler()).build();
         UUID round = UUID.randomUUID();
         real.perform(post("/api/v1/reviews/{id}/acknowledge-tasks", review).contentType(MediaType.APPLICATION_JSON)
@@ -90,6 +90,7 @@ class AcknowledgeTasksHttpTest {
     void namedTasksReachTheServiceWithTheCaller() throws Exception {
         mvc.perform(post("/api/v1/reviews/{id}/acknowledge-tasks", review).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"taskIds\":[\"" + task + "\"]}")).andExpect(status().isNoContent());
+        verify(reviews).patientOf(review); // whose tasks they are, for the ward check
         verify(reviews).acknowledgeTasks(review, Set.of(task), caller);
 
         UUID round = UUID.randomUUID(), patient = UUID.randomUUID();

@@ -31,10 +31,10 @@ class CloseForDischargeTest {
     private final RoundRepository rounds = mock(RoundRepository.class);
     private final OutboxEventRepository outbox = mock(OutboxEventRepository.class);
     private final RoundService roundService = spy(new RoundService(rounds, reviews, mock(PatientVerificationClient.class),
-            mock(WardVerificationClient.class), mock(EmergencyEpisodeRepository.class)));
+            mock(WardVerificationClient.class), mock(EmergencyEpisodeRepository.class), mock(com.dayo.careround.roundservice.audit.PatientAccess.class)));
     private final RoundPatientReviewService service = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
             roundService, rounds, outbox, new ObjectMapper(), mock(CareTaskQueryClient.class),
-            com.dayo.careround.roundservice.TestPatients.admitted(), com.dayo.careround.roundservice.TestTransactions.direct());
+            com.dayo.careround.roundservice.TestPatients.admitted(), com.dayo.careround.roundservice.TestTransactions.direct(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final UUID patient = UUID.randomUUID();
 
     private RoundPatientReview review(UUID roundId, UUID patientId, RoundPatientReviewState state) {

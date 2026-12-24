@@ -1,5 +1,7 @@
 package com.dayo.careround.roundservice.controllers;
 
+import com.dayo.careround.roundservice.audit.PatientAccess;
+import com.dayo.careround.roundservice.audit.PatientWards;
 import com.dayo.careround.roundservice.dto.request.CreateRoundRequest;
 import com.dayo.careround.roundservice.data.models.enums.RoundStatus;
 import com.dayo.careround.roundservice.dto.response.PageResponse;
@@ -33,18 +35,31 @@ public class RoundController {
     private final RoundLifecycleService roundLifecycleService;
     private final RoundPatientReviewService reviewService;
     private final ChargeVerificationClient chargeVerificationClient;
+    private final PatientAccess access;
+    private final PatientWards wards;
+
+    private UUID open(UUID patientId) {
+        access.open(patientId, wards.wardOf(patientId));
+        return patientId;
+    }
 
     @PostMapping
     @PreAuthorize("hasRole('DOCTOR') or hasRole('NURSE')")
     public ResponseEntity<RoundResponse> create(
             @Valid @RequestBody CreateRoundRequest request,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        // A doctor may always create one, so a ward without a charge nurse is never stuck.
+        if (!"DOCTOR".equals(principal.role()) && !chargeVerificationClient.isActiveChargeNurse(request.wardId(), principal.userId())) {
+            throw new AccessDeniedException("Only the ward's active charge nurse or a doctor can create a round");
+        }
+        access.openWard(request.wardId());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(roundService.create(request, principal.userId(), principal.role()));
     }
 
     // Paged round list, newest first (createdAt desc). doctorId = the round's conductedBy.
-    // ADMIN: any filters. DOCTOR: own rounds only (doctorId defaults to the caller; another doctor's id -> 403).
+    // ADMIN: any filters. DOCTOR: own rounds and the SCHEDULED ones of their ward
+    // (with doctorId = themselves: own rounds only; another doctor's id -> 403).
     // NURSE: wardId required and must be the ward's active charge nurse (ward-service; 503 if unreachable).
     @GetMapping
     public ResponseEntity<PageResponse<RoundResponse>> list(
@@ -56,12 +71,15 @@ public class RoundController {
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        UUID scheduledInWard = null;
         switch (principal.role()) {
             case "ADMIN" -> { }
             case "DOCTOR" -> {
                 if (doctorId != null && !doctorId.equals(principal.userId())) {
                     throw new AccessDeniedException("Doctors can list only their own rounds");
                 }
+                // Unless they ask for their own only: also what is planned in their ward, whoever planned it.
+                if (doctorId == null) scheduledInWard = principal.assignedWardId();
                 doctorId = principal.userId();
             }
             case "NURSE" -> {
@@ -72,12 +90,13 @@ public class RoundController {
             }
             default -> throw new AccessDeniedException("Not allowed to list rounds");
         }
-        return ResponseEntity.ok(roundService.list(wardId, doctorId, status, from, to, page, size));
+        return ResponseEntity.ok(roundService.list(wardId, doctorId, scheduledInWard, status, from, to, page, size));
     }
 
     // The patients on a round: one review per patient (same data as GET /api/v1/reviews?roundPublicId=).
     @GetMapping("/{publicId}/patients")
     public ResponseEntity<List<RoundPatientReviewResponse>> patients(@PathVariable UUID publicId) {
+        access.readWard("REVIEW", roundService.wardOf(publicId));
         return ResponseEntity.ok(reviewService.getByRoundPublicId(publicId));
     }
 
@@ -91,6 +110,7 @@ public class RoundController {
     @PreAuthorize("hasRole('DOCTOR') or hasRole('NURSE')")
     public ResponseEntity<Void> acknowledgeTask(@PathVariable UUID publicId, @PathVariable UUID patientId, @PathVariable UUID taskId,
                                                 @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(patientId);
         reviewService.acknowledgeTask(publicId, patientId, taskId, principal.userId());
         return ResponseEntity.noContent().build();
     }
@@ -100,6 +120,7 @@ public class RoundController {
     public ResponseEntity<RoundResponse> startRound(
             @PathVariable UUID publicId,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        access.openWard(roundService.wardOf(publicId));
         return ResponseEntity.ok(roundLifecycleService.startRound(publicId, principal.userId(), principal.role()));
     }
 
@@ -107,6 +128,7 @@ public class RoundController {
     public ResponseEntity<RoundResponse> endRound(
             @PathVariable UUID publicId,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        access.openWard(roundService.wardOf(publicId));
         return ResponseEntity.ok(roundLifecycleService.endRound(publicId, principal.userId(), principal.role()));
     }
 }

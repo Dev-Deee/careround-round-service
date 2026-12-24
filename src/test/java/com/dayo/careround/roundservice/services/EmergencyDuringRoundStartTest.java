@@ -34,11 +34,11 @@ class EmergencyDuringRoundStartTest {
     private final RoundPatientReviewRepository reviews = mock(RoundPatientReviewRepository.class);
     private final EmergencyEpisodeRepository episodes = mock(EmergencyEpisodeRepository.class);
     private final WardVerificationClient wards = mock(WardVerificationClient.class);
-    private final RoundService roundService = new RoundService(rounds, reviews, TestPatients.admitted(), wards, episodes);
+    private final RoundService roundService = new RoundService(rounds, reviews, TestPatients.admitted(), wards, episodes, mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final RoundPatientReviewService reviewService = new RoundPatientReviewService(reviews, episodes, roundService, rounds,
-            mock(OutboxEventRepository.class), new ObjectMapper(), mock(CareTaskQueryClient.class), TestPatients.admitted(), TestTransactions.direct());
+            mock(OutboxEventRepository.class), new ObjectMapper(), mock(CareTaskQueryClient.class), TestPatients.admitted(), TestTransactions.direct(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final EmergencyEpisodeService emergencies = new EmergencyEpisodeService(episodes, reviewService,
-            mock(OutboxEventRepository.class), new ObjectMapper(), TestPatients.admitted());
+            mock(OutboxEventRepository.class), new ObjectMapper(), TestPatients.admitted(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final UUID ill = UUID.randomUUID(), well = UUID.randomUUID();
 
     @BeforeEach

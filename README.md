@@ -52,11 +52,33 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   acknowledgement is needed.
 - Lock order with a start: patient, reviews by id, round, emergency episode.
 
+## Audit log and access outside the ward (11b)
+
+- **Another ward needs a reason.** Opening or changing a patient whose ward is not the caller's takes the header
+  `X-Access-Reason` (5 to 500 characters). Without it: 403 with `"code": "REASON_REQUIRED"`, and nothing is read or changed; ask for
+  a reason and repeat the request. With it the access is immediate and flagged for admins. Do not put clinical details in it.
+  Admins have no ward, so they always need one. `app.break-glass.require-reason=false` only stops asking; flagging stays.
+- A discharged patient is judged by the ward they left. If the ward cannot be found out, the access goes on and is flagged as
+  "ward unknown".
+- **Never needed** for declaring, stabilizing or looking up an active emergency, nor for an EMERGENCY note while the emergency lasts (recorded with
+  the reason `ACTIVE_EMERGENCY`). Those are flagged all the same.
+- Starting, ending and reading the patients of a round go by the round's ward; reviews, tasks and notes by the patient's.
+- **Acknowledging a task** of another ward needs a reason like any change.
+- **Creating a round**, scheduled or not: a doctor, or the active charge nurse of that ward (403 otherwise; ward-service down → 503).
+- **A doctor's round list** also has the SCHEDULED rounds of their own ward, whoever made them; `doctorId` = themselves leaves those out.
+- **Every change** leaves an entry in `audit_log_entries`, in the same transaction: no entry, no change. Reads inside the own ward
+  leave one entry per person, ward and kind of data every 15 minutes; every read outside it leaves its own.
+- Entries are chained by SHA-256 and numbered without gaps. The chain is checked every night (`app.audit.verify-cron`); its newest entry goes to
+  the Kafka topic `audit.checkpoints` (kept for ever) every 5 minutes. A break is logged at ERROR with `AUDIT the chain is broken`.
+- Admins: `GET /api/v1/rounds/audit?flagged=true&patientId&actorId&from&to&page&size` and `GET /api/v1/rounds/audit/verify`.
+- Entries hold ids only: no names, note text, phone numbers or codes.
+- The database user the service uses should only be able to add rows to that table: see the SQL handed over with this phase.
+
 ## Read side (rounds)
 
 | Endpoint | Who | Notes |
 |---|---|---|
-| `GET /api/v1/rounds?wardId&doctorId&status&from&to&page&size` | ADMIN any; DOCTOR own; NURSE = ward's active charge nurse | `doctorId` matches the round's `conductedBy`. A doctor's `doctorId` defaults to themselves (another doctor's → 403). A nurse must give `wardId` (400) and be its active charge nurse (403; ward-service down → 503). `from`/`to` on `createdAt`, `from < to`. Sort `createdAt` desc (older rounds without it last), page/size 20, max 100, `{items, page, size, total}`. |
+| `GET /api/v1/rounds?wardId&doctorId&status&from&to&page&size` | ADMIN any; DOCTOR own, and those SCHEDULED in their ward; NURSE = ward's active charge nurse | `doctorId` matches the round's `conductedBy`. Another doctor's `doctorId` → 403. A nurse must give `wardId` (400) and be its active charge nurse (403; ward-service down → 503). `from`/`to` on `createdAt`, `from < to`. Sort `createdAt` desc (older rounds without it last), page/size 20, max 100, `{items, page, size, total}`. |
 | `GET /api/v1/rounds/{publicId}/patients` | any authenticated | The round's reviews, one per patient (same items as `GET /api/v1/reviews?roundPublicId=`). |
 
 **Round fields added:** `createdBy`, `conductedBy`, `createdAt`, `startedAt`, `endedAt`, `reviewCounts`
