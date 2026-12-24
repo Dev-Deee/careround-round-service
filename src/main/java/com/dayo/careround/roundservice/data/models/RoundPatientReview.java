@@ -24,6 +24,10 @@ public class RoundPatientReview {
     @Column(nullable = false)
     private UUID patientId;
 
+    // The ward the patient lay on when the review was made: a round may take in patients of other wards. Null before 11b.
+    @Column
+    private UUID patientWardId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private RoundPatientReviewState state = RoundPatientReviewState.PENDING;

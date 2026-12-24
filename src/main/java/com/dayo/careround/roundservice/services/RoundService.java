@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.audit.PatientAccess;
 import com.dayo.careround.roundservice.data.repositories.EmergencyEpisodeRepository;
 import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
 import com.dayo.careround.roundservice.exception.PatientDischargedException;
@@ -49,6 +50,7 @@ public class RoundService {
     private final PatientVerificationClient patientVerificationClient;
     private final WardVerificationClient wardVerificationClient;
     private final EmergencyEpisodeRepository emergencyEpisodeRepository;
+    private final PatientAccess access;
 
     @Transactional
     public RoundResponse create(CreateRoundRequest request, UUID callerId, String callerRole) {
@@ -61,11 +63,15 @@ public class RoundService {
         // Discharged patients are left out rather than failing the round for everyone else.
         List<UUID> included = new ArrayList<>();
         List<UUID> excluded = new ArrayList<>();
+        java.util.Map<UUID, UUID> wards = new java.util.HashMap<>();
         for (UUID patientId : new java.util.LinkedHashSet<>(request.patientIds())) { // listed twice counts once
             PatientExistsResponse patient = patientVerificationClient.lookup(patientId);
             if (!patient.getExists()) {
                 throw new PatientNotFoundException("No patient with id " + patientId + " exists");
             }
+            UUID patientWard = PatientVerificationClient.lastWard(patient);
+            wards.put(patientId, patientWard);
+            access.open(patientId, patientWard); // the round may take in a patient of another ward
             (PatientVerificationClient.isDischarged(patient) ? excluded : included).add(patientId);
         }
         if (included.isEmpty() && !excluded.isEmpty()) {
@@ -81,6 +87,7 @@ public class RoundService {
         round.setConductedBy("DOCTOR".equals(callerRole) ? callerId : null);
         round.setStartedAt(scheduled ? null : Instant.now());
         roundRepository.save(round);
+        access.wroteWard("CREATE", "ROUND", round.getPublicId(), round.getWardId());
 
         // Sorted, so that two rounds with the same patients cannot deadlock. Taken after every call to another service.
         included.stream().distinct().sorted().forEach(emergencyEpisodeRepository::lockPatient);
@@ -88,14 +95,21 @@ public class RoundService {
             RoundPatientReview review = new RoundPatientReview();
             review.setRoundId(round.getId());
             review.setPatientId(patientId);
+            review.setPatientWardId(wards.get(patientId));
             // FR-3.2: a patient in an emergency joins the round SUSPENDED; stabilizing opens the review.
             // A scheduled round looks again when it starts.
             review.setState(!scheduled && emergencyEpisodeRepository.existsByPatientIdAndResolvedAtIsNull(patientId)
                     ? RoundPatientReviewState.SUSPENDED : RoundPatientReviewState.PENDING);
             reviewRepository.save(review);
+            access.wrote("CREATE", "REVIEW", review.getId(), patientId);
         }
 
         return toResponse(round).withExcluded(excluded);
+    }
+
+    public UUID wardOf(UUID publicId) {
+        return roundRepository.findKeyByPublicId(publicId).map(RoundRepository.RoundKey::getWardId)
+                .orElseThrow(() -> new RoundNotFoundException("No round with that public id"));
     }
 
     public RoundResponse getByPublicId(UUID publicId) {
@@ -127,18 +141,24 @@ public class RoundService {
             round.setStatus(RoundStatus.COMPLETED);
             round.setEndedAt(Instant.now());
             roundRepository.save(round);
+            access.wroteWard("COMPLETE", "ROUND", round.getPublicId(), round.getWardId());
         }
     }
 
     // Filtered, paged round list, newest first. Authorisation (who may ask for which doctor/ward) is the caller's job.
+    // scheduledInWard: with a doctorId, also the SCHEDULED rounds of that ward, whoever made them.
     @Transactional
-    public PageResponse<RoundResponse> list(UUID wardId, UUID doctorId, RoundStatus status, Instant from, Instant to,
+    public PageResponse<RoundResponse> list(UUID wardId, UUID doctorId, UUID scheduledInWard, RoundStatus status, Instant from, Instant to,
                                             Integer page, Integer size) {
         if (from != null && to != null && !from.isBefore(to)) throw new BadRequestException("from must be before to");
         Specification<Round> spec = (root, query, cb) -> {
             List<Predicate> p = new ArrayList<>();
             if (wardId != null) p.add(cb.equal(root.get("wardId"), wardId));
-            if (doctorId != null) p.add(cb.equal(root.get("conductedBy"), doctorId));
+            if (doctorId != null) {
+                Predicate own = cb.equal(root.get("conductedBy"), doctorId);
+                p.add(scheduledInWard == null ? own : cb.or(own,
+                        cb.and(cb.equal(root.get("wardId"), scheduledInWard), cb.equal(root.get("status"), RoundStatus.SCHEDULED))));
+            }
             if (status != null) p.add(cb.equal(root.get("status"), status));
             if (from != null) p.add(cb.greaterThanOrEqualTo(root.get("createdAt"), from));
             if (to != null) p.add(cb.lessThan(root.get("createdAt"), to));

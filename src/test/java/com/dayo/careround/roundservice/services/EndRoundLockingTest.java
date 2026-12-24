@@ -33,9 +33,9 @@ class EndRoundLockingTest {
     private final RoundService roundService = mock(RoundService.class);
     private final RoundPatientReviewService reviewService = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
             roundService, rounds, mock(OutboxEventRepository.class), new ObjectMapper(), mock(CareTaskQueryClient.class),
-            com.dayo.careround.roundservice.TestPatients.admitted(), com.dayo.careround.roundservice.TestTransactions.direct());
+            com.dayo.careround.roundservice.TestPatients.admitted(), com.dayo.careround.roundservice.TestTransactions.direct(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final RoundLifecycleService lifecycle = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService,
-            TestTransactions.direct(), com.dayo.careround.roundservice.TestPatients.admitted());
+            TestTransactions.direct(), com.dayo.careround.roundservice.TestPatients.admitted(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final UUID caller = UUID.randomUUID();
 
     private Round round(RoundStatus status) {

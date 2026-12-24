@@ -44,11 +44,11 @@ class ScheduledRoundTest {
     private final CareTaskQueryClient careTasks = mock(CareTaskQueryClient.class);
     private final ChargeVerificationClient charge = mock(ChargeVerificationClient.class);
     private final WardVerificationClient wards = mock(WardVerificationClient.class);
-    private final RoundService roundService = new RoundService(rounds, reviews, TestPatients.admitted(), wards, episodes);
+    private final RoundService roundService = new RoundService(rounds, reviews, TestPatients.admitted(), wards, episodes, mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final RoundPatientReviewService reviewService = new RoundPatientReviewService(reviews, episodes, roundService, rounds,
-            mock(OutboxEventRepository.class), new ObjectMapper(), careTasks, TestPatients.admitted(), TestTransactions.direct());
+            mock(OutboxEventRepository.class), new ObjectMapper(), careTasks, TestPatients.admitted(), TestTransactions.direct(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final RoundLifecycleService lifecycle = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService,
-            TestTransactions.direct(), TestPatients.admitted());
+            TestTransactions.direct(), TestPatients.admitted(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final UUID caller = UUID.randomUUID();
     private final Round round = new Round();
     private final RoundPatientReview review = new RoundPatientReview();
@@ -153,7 +153,7 @@ class ScheduledRoundTest {
     }
 
     private void startWith(com.dayo.careround.roundservice.grpc.PatientVerificationClient patients) {
-        new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService, TestTransactions.direct(), patients)
+        new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService, TestTransactions.direct(), patients, mock(com.dayo.careround.roundservice.audit.PatientAccess.class))
                 .startRound(round.getPublicId(), caller, "DOCTOR");
     }
 
@@ -196,7 +196,7 @@ class ScheduledRoundTest {
     void aSlowPatientServiceDoesNotHoldUpTheStart() {
         when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId()));
         var patients = TestPatients.discharged();
-        var slow = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService, TestTransactions.direct(), patients);
+        var slow = new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService, TestTransactions.direct(), patients, mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
         slow.dischargeCheckTime = java.time.Duration.ZERO; // the time is used up
         slow.startRound(round.getPublicId(), caller, "DOCTOR");
         verifyNoInteractions(patients);
@@ -299,7 +299,7 @@ class ScheduledRoundTest {
         episode.setPatientId(review.getPatientId());
         when(episodes.findById(episode.getId())).thenReturn(Optional.of(episode));
         when(episodes.findPatientIdById(episode.getId())).thenReturn(Optional.of(episode.getPatientId()));
-        new EmergencyEpisodeService(episodes, reviewService, mock(OutboxEventRepository.class), new ObjectMapper(), TestPatients.admitted())
+        new EmergencyEpisodeService(episodes, reviewService, mock(OutboxEventRepository.class), new ObjectMapper(), TestPatients.admitted(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class))
                 .resolve(episode.getId(), caller);
         InOrder order = inOrder(reviews, episodes);
         order.verify(reviews).lockOpenByPatientId(any(), any());
@@ -353,7 +353,7 @@ class ScheduledRoundTest {
         var patients = TestPatients.admitted();
         when(reviews.findPatientIdsByRoundIdAndStateIn(eq(round.getId()), any())).thenReturn(List.of(review.getPatientId()));
         new RoundLifecycleService(rounds, reviews, reviewService, charge, roundService,
-                new org.springframework.transaction.support.TransactionTemplate(manager), patients).startRound(round.getPublicId(), caller, "NURSE");
+                new org.springframework.transaction.support.TransactionTemplate(manager), patients, mock(com.dayo.careround.roundservice.audit.PatientAccess.class)).startRound(round.getPublicId(), caller, "NURSE");
         var order = inOrder(charge, patients, manager, reviews, rounds);
         order.verify(charge).isActiveChargeNurse(any(), any());
         order.verify(patients).lookup(review.getPatientId());

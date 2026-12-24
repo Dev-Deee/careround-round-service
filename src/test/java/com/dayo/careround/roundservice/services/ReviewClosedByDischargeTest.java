@@ -45,9 +45,9 @@ class ReviewClosedByDischargeTest {
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private final RoundPatientReviewService service = new RoundPatientReviewService(reviews, mock(EmergencyEpisodeRepository.class),
             roundService, mock(RoundRepository.class), outbox, new ObjectMapper(), careTasks, patients,
-            new org.springframework.transaction.support.TransactionTemplate(transactions));
+            new org.springframework.transaction.support.TransactionTemplate(transactions), mock(com.dayo.careround.roundservice.audit.PatientAccess.class));
     private final NoteService noteService = new NoteService(notes, mock(NoteAddendumRepository.class), service, mock(RoundRepository.class),
-            TestPatients.admitted(), mock(EmergencyEpisodeRepository.class));
+            TestPatients.admitted(), mock(EmergencyEpisodeRepository.class), com.dayo.careround.roundservice.TestTransactions.direct(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class), mock(com.dayo.careround.roundservice.audit.PatientWards.class));
 
     private RoundPatientReview review(RoundPatientReviewState state) {
         RoundPatientReview r = new RoundPatientReview();

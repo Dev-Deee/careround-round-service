@@ -30,7 +30,7 @@ class NoteCommitTest {
         Instant before = Instant.now();
 
         var r = new NoteService(notes, mock(NoteAddendumRepository.class), mock(RoundPatientReviewService.class), mock(RoundRepository.class),
-                com.dayo.careround.roundservice.TestPatients.admitted(), mock(com.dayo.careround.roundservice.data.repositories.EmergencyEpisodeRepository.class))
+                com.dayo.careround.roundservice.TestPatients.admitted(), mock(com.dayo.careround.roundservice.data.repositories.EmergencyEpisodeRepository.class), com.dayo.careround.roundservice.TestTransactions.direct(), mock(com.dayo.careround.roundservice.audit.PatientAccess.class), mock(com.dayo.careround.roundservice.audit.PatientWards.class))
                 .commit(note.getId(), note.getAuthorId(), null);
 
         assertThat(note.getStatus()).isEqualTo(NoteStatus.COMMITTED);

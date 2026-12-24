@@ -31,6 +31,9 @@ public interface RoundPatientReviewRepository extends JpaRepository<RoundPatient
     @Query("select r.patientId from RoundPatientReview r where r.id = :id")
     Optional<UUID> findPatientIdById(@Param("id") UUID id);
 
+    @Query("select r.patientId, r.patientWardId from RoundPatientReview r where r.roundId = (select o.id from Round o where o.publicId = :round)")
+    List<Object[]> findPatientsAndWards(@Param("round") UUID roundPublicId);
+
     // The ids only, for the same reason.
     @Query("select distinct r.patientId from RoundPatientReview r where r.roundId = :roundId and r.state in :states")
     List<UUID> findPatientIdsByRoundIdAndStateIn(@Param("roundId") UUID roundId,

@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.audit.PatientAccess;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.dayo.careround.roundservice.exception.RoundNotStartableException;
 import com.dayo.careround.roundservice.data.models.Round;
@@ -38,6 +39,7 @@ public class RoundLifecycleService {
     private final RoundService roundService;
     private final TransactionTemplate transactionTemplate;
     private final PatientVerificationClient patientVerificationClient;
+    private final PatientAccess access;
 
     // No new lookup begins after this; one takes 5 s at most, so a start stays well within the gateway's 30 s.
     java.time.Duration dischargeCheckTime = java.time.Duration.ofSeconds(5);
@@ -93,6 +95,7 @@ public class RoundLifecycleService {
                 .filter(r -> OPEN.contains(r.getState()) && discharged.contains(r.getPatientId())).toList();
         left.forEach(r -> r.setState(RoundPatientReviewState.DISCHARGED));
         reviewRepository.saveAll(left);
+        left.forEach(r -> access.wrote("CLOSE_DISCHARGED", "REVIEW", r.getId(), r.getPatientId()));
         reviewService.suspendActiveEmergencies(reviews);
         round.setStatus(RoundStatus.IN_PROGRESS);
         round.setStartedAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)); // as stored: a repeated start answers the same
@@ -100,6 +103,7 @@ public class RoundLifecycleService {
             round.setConductedBy(callerUserId);
         }
         roundRepository.save(round);
+        access.wroteWard("START", "ROUND", round.getPublicId(), round.getWardId());
         if (!left.isEmpty()) roundService.recheckCompletion(round.getId()); // nobody may be left to review
         return roundService.toResponse(round);
     }
@@ -145,6 +149,7 @@ public class RoundLifecycleService {
             newRound.setConductedBy(round.getConductedBy()); // carried-forward reviews stay with the same doctor
             newRound.setStartedAt(Instant.now());
             roundRepository.save(newRound);
+            access.wroteWard("CREATE", "ROUND", newRound.getPublicId(), newRound.getWardId());
 
             for (RoundPatientReview review : suspended) {
                 reviewService.carryForward(review.getId(), newRound.getId());
@@ -154,6 +159,7 @@ public class RoundLifecycleService {
         round.setStatus(RoundStatus.COMPLETED);
         round.setEndedAt(Instant.now());
         roundRepository.save(round);
+        access.wroteWard("END", "ROUND", round.getPublicId(), round.getWardId());
 
         return roundService.toResponse(round);
     }
