@@ -648,7 +648,7 @@
                 "health"
               ]
             },
-            "description": "The contact in this collection is not verified, so no message goes out: sent_notifications shows FAILED, 'not verified'. To see the SMS, first verify the contact (POST .../next-of-kin/{id}/verification-code, then .../verify).\n\nWith a verified contact the notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> +23480<runId>]: Please contact the ward immediately regarding your family member.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'emergency-declared-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
+            "description": "The contact in this collection is not verified, so no message goes out: sent_notifications shows FAILED, 'not verified'. To see the SMS, first verify the contact (POST .../next-of-kin/{id}/verification-code, then .../verify).\n\nWith a verified contact the notification-service console should show (within a few seconds of the outbox tick):\nNOTIFICATION [SMS -> +234***<last 4 digits>]: Please contact the ward immediately regarding your family member.\nThe message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):\ndocker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'emergency-declared-%' ORDER BY sent_at DESC LIMIT 3;\"\nKafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
           },
           "event": [
             {
@@ -658,7 +658,7 @@
                 "exec": [
                   "// The contact in this collection is not verified, so no message goes out: sent_notifications shows FAILED, 'not verified'. To see the SMS, first verify the contact (POST .../next-of-kin/{id}/verification-code, then .../verify).",
                   "// With a verified contact the notification-service console should show (within a few seconds of the outbox tick):",
-                  "//   NOTIFICATION [SMS -> +23480<runId>]: Please contact the ward immediately regarding your family member.",
+                  "//   NOTIFICATION [SMS -> +234***<last 4 digits>]: Please contact the ward immediately regarding your family member.",
                   "// The message carries no clinical detail (PRD 7.5). DB check (idempotency key = the outbox key):",
                   "//   docker exec -it careround-postgres psql -U postgres -d careround_notification_db -c \"SELECT idempotency_key, channel, recipient, status FROM sent_notifications WHERE idempotency_key LIKE 'emergency-declared-%' ORDER BY sent_at DESC LIMIT 3;\"",
                   "// Kafka redelivery/replay of the same event is skipped ('already sent'); it never sends a second SMS."
