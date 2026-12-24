@@ -67,15 +67,16 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 - **Acknowledging a task** of another ward needs a reason like any change.
 - **Creating a round**, scheduled or not: a doctor, or the active charge nurse of that ward (403 otherwise; ward-service down → 503).
 - **A doctor's round list** also has the SCHEDULED rounds of their own ward, whoever made them; `doctorId` = themselves leaves those out.
-- **Every change** leaves an entry in `audit_log_entries`, in the same transaction: no entry, no change, **except in an emergency** (next point). Reads inside the own ward
+- **Every change** leaves an entry in `audit_log_entries`, in the same transaction: no entry, no change, **except in an emergency and for work of the system itself** (next points). Reads inside the own ward
   leave one entry per person, ward and kind of data every 15 minutes; every read outside it leaves its own.
 - **Emergencies win over the audit log.** Declaring, stabilizing and looking up an emergency, and EMERGENCY notes while it is active, go ahead
   even if the entry cannot be written or the log does not answer. After it was silent once, everything else is refused at once (one
   request every 5 s tries again), so that nobody holds the locks and connections an emergency needs. The missed entry is kept in `audit_missed_entries`, logged at ERROR
-  (`AUDIT an emergency went ahead WITHOUT its entry`) and listed for admins at `GET /api/v1/rounds/audit/missed`. Every 30 s the service tries to
+  (`AUDIT a change that must not wait went ahead WITHOUT its entry`) and listed for admins at `GET /api/v1/rounds/audit/missed`. Every 30 s the service tries to
   add it to the chain, marked `late` with `occurredAt` = when it really happened. If it cannot be kept either, that ERROR line is the only record.
   Until it is added, nothing protects it from being changed in the database. Acknowledging an emergency's alert is done in
   notification-service, which keeps no audit chain, so the audit log cannot stop it.
+- **Work of the system** goes ahead in the same way: closing the reviews of a discharged patient, and completing a round because of that. Its missed entries are kept and added late too.
 - Entries are chained by SHA-256 and numbered without gaps. The chain is checked every night (`app.audit.verify-cron`); its newest entry goes to
   the Kafka topic `audit.checkpoints` (kept for ever) every 5 minutes. A break is logged at ERROR with `AUDIT the chain is broken`.
 - Admins: `GET /api/v1/rounds/audit?flagged=true&patientId&actorId&from&to&page&size` and `GET /api/v1/rounds/audit/verify` (`missedWaiting` = entries still to be added).
