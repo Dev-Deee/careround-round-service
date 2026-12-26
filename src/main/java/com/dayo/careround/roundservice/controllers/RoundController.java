@@ -33,7 +33,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RoundController {
 
-    private static final int MAX_PATIENTS = 200;
+    private static final int MAX_PATIENTS = 50;
 
     private final RoundService roundService;
     private final RoundLifecycleService roundLifecycleService;

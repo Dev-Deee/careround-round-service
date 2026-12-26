@@ -7,6 +7,7 @@ import com.dayo.careround.roundservice.data.models.enums.RoundStatus;
 import com.dayo.careround.roundservice.data.repositories.RoundPatientReviewRepository;
 import com.dayo.careround.roundservice.data.repositories.RoundRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
@@ -17,6 +18,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest
+@EnabledIfEnvironmentVariable(named = "CI", matches = "true") // migrates and writes rows: only where the database is thrown away
 class RoundServiceApplicationTests {
 
     @Test
