@@ -20,9 +20,14 @@ public class GlobalExceptionHandler {
     // The code tells the client to ask for a reason and repeat the request with it.
     @ExceptionHandler(ReasonRequiredException.class)
     public ResponseEntity<Map<String, Object>> handleReasonRequired(ReasonRequiredException ex) {
-        Map<String, Object> body = new java.util.LinkedHashMap<>(buildResponse(HttpStatus.FORBIDDEN, ex.getMessage()).getBody());
-        body.put("code", "REASON_REQUIRED");
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
+        return withCode(HttpStatus.FORBIDDEN, ex.getMessage(), "REASON_REQUIRED");
+    }
+
+    // The same status can mean "saved already" or "not accepted": the code says which, the words may change.
+    private ResponseEntity<Map<String, Object>> withCode(HttpStatus status, String message, String code) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>(buildResponse(status, message).getBody());
+        body.put("code", code);
+        return ResponseEntity.status(status).body(body);
     }
 
     @ExceptionHandler(RoundNotFoundException.class)
@@ -55,7 +60,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(PatientDischargedException.class)
     public ResponseEntity<Map<String, Object>> handlePatientDischarged(PatientDischargedException ex) {
-        return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
+        return withCode(HttpStatus.CONFLICT, ex.getMessage(), "PATIENT_DISCHARGED");
     }
 
     @ExceptionHandler(RoundNotStartableException.class)
@@ -133,12 +138,12 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DuplicateEmergencyException.class)
     public ResponseEntity<Map<String, Object>> handleDuplicateEmergency(DuplicateEmergencyException ex) {
-        return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
+        return withCode(HttpStatus.CONFLICT, ex.getMessage(), "EMERGENCY_ALREADY_PROCESSED");
     }
 
     @ExceptionHandler(EmergencyAlreadyActiveException.class)
     public ResponseEntity<Map<String, Object>> handleEmergencyAlreadyActive(EmergencyAlreadyActiveException ex) {
-        return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
+        return withCode(HttpStatus.CONFLICT, ex.getMessage(), "EMERGENCY_ALREADY_ACTIVE");
     }
 
     @ExceptionHandler(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
