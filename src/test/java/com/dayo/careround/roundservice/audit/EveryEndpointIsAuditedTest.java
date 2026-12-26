@@ -26,6 +26,7 @@ class EveryEndpointIsAuditedTest {
     // Opens the patient (or ward) through PatientAccess and records what it reads or changes.
     private static final Set<String> AUDITED = Set.of(
             "RoundController.create",
+            "RoundController.latestConditions",
             "RoundController.patients",
             "RoundController.acknowledgeTask",
             "RoundController.startRound",

@@ -45,6 +45,14 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
     }
 
+    // Another service did not answer a call that nothing else translated (patient-service, while a round is created).
+    // Nothing was saved, so trying again is safe.
+    @ExceptionHandler(io.grpc.StatusRuntimeException.class)
+    public ResponseEntity<Map<String, Object>> handleGrpc(io.grpc.StatusRuntimeException ex) {
+        log.warn("Another service did not answer: {}", ex.getStatus().getCode());
+        return buildResponse(HttpStatus.SERVICE_UNAVAILABLE, "Another part of CareRound did not answer. Nothing was saved: try again in a moment");
+    }
+
     @ExceptionHandler(PatientDischargedException.class)
     public ResponseEntity<Map<String, Object>> handlePatientDischarged(PatientDischargedException ex) {
         return buildResponse(HttpStatus.CONFLICT, ex.getMessage());

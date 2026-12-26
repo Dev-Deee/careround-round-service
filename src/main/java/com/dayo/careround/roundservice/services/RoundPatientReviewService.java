@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.dto.response.LatestConditionResponse;
 import com.dayo.careround.roundservice.audit.PatientAccess;
 import com.dayo.careround.roundservice.data.models.TaskAcknowledgement;
 import com.dayo.careround.roundservice.dto.response.TaskAcknowledgementResponse;
@@ -37,6 +38,7 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,6 +99,8 @@ public class RoundPatientReviewService {
             review.setTasksAcknowledged(review.acknowledgedTaskIds().containsAll(pending));
             reviewRepository.save(review);
             fresh.forEach(id -> access.wrote("ACKNOWLEDGE", "CARE_TASK", id, patientId));
+            reviewRepository.flush(); // the review is written before the round, as everywhere
+            takeRound(review.getRoundId(), staffId);
         });
     }
 
@@ -133,6 +137,8 @@ public class RoundPatientReviewService {
         review.setClinicalNoteId(note.getId());
         reviewRepository.save(review);
         wrote("ATTACH_NOTE", review);
+        reviewRepository.flush();
+        takeRound(review.getRoundId(), note.getAuthorId());
     }
 
     /**
@@ -176,10 +182,7 @@ public class RoundPatientReviewService {
         // order here could deadlock with it.
         reviewRepository.saveAndFlush(review);
         wrote("RESOLVE", review);
-        // Locked at its first load: the whole row is written back, so a stale copy would undo a round just ended.
-        roundRepository.findForUpdateById(review.getRoundId())
-                .filter(round -> round.getConductedBy() == null)
-                .ifPresent(round -> { round.setConductedBy(doctorId); roundRepository.save(round); });
+        takeRound(review.getRoundId(), doctorId);
 
         publishReviewCompleted(review);
 
@@ -330,6 +333,14 @@ public class RoundPatientReviewService {
                 .orElseThrow(() -> new ReviewNotFoundException("No review with that id"));
     }
 
+    // A round no doctor has yet goes to the first one who works on a review of it. Called with the review locked, the
+    // usual order. Locked at its first load: the whole row is written back, so a stale copy would undo a round just ended.
+    private void takeRound(UUID roundId, UUID doctorId) {
+        roundRepository.findForUpdateById(roundId)
+                .filter(round -> round.getConductedBy() == null)
+                .ifPresent(round -> { round.setConductedBy(doctorId); roundRepository.save(round); });
+    }
+
     private void publishReviewCompleted(RoundPatientReview review) {
         try {
             Map<String, Object> payload = new HashMap<>();
@@ -370,5 +381,9 @@ public class RoundPatientReviewService {
         return roundRepository.findById(review.getRoundId())
                 .map(round -> round.getStatus() == RoundStatus.IN_PROGRESS)
                 .orElse(false);
+    }
+
+    public List<LatestConditionResponse> latestConditions(UUID wardId, Collection<UUID> patients) {
+        return patients.isEmpty() ? List.of() : reviewRepository.findLatestConditions(wardId, patients);
     }
 }

@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.data.repositories;
 
+import com.dayo.careround.roundservice.dto.response.LatestConditionResponse;
 import com.dayo.careround.roundservice.data.models.RoundPatientReview;
 import com.dayo.careround.roundservice.data.models.enums.RoundPatientReviewState;
 import jakarta.persistence.LockModeType;
@@ -59,4 +60,15 @@ public interface RoundPatientReviewRepository extends JpaRepository<RoundPatient
             order by r.id""")
     List<RoundPatientReview> lockOpenByPatientId(@Param("patientId") UUID patientId,
                                                         @Param("states") Collection<RoundPatientReviewState> states);
+
+    // Each patient's newest finished review, if it was made while they lay on this ward.
+    @Query("""
+            select new com.dayo.careround.roundservice.dto.response.LatestConditionResponse(r.patientId, r.statusSummary, r.reviewedAt, r.resolvedByDoctorId)
+            from RoundPatientReview r join Round o on o.id = r.roundId
+            where r.state = com.dayo.careround.roundservice.data.models.enums.RoundPatientReviewState.RESOLVED
+            and r.patientId in :patients and coalesce(r.patientWardId, o.wardId) = :ward
+            and not exists (select n.id from RoundPatientReview n where n.patientId = r.patientId
+              and n.state = com.dayo.careround.roundservice.data.models.enums.RoundPatientReviewState.RESOLVED
+              and (n.reviewedAt > r.reviewedAt or (n.reviewedAt = r.reviewedAt and n.id > r.id)))""")
+    List<LatestConditionResponse> findLatestConditions(@Param("ward") UUID wardId, @Param("patients") Collection<UUID> patients);
 }

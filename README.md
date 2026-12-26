@@ -44,7 +44,7 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   Nothing starts by itself at the planned time.
 - Before the start its reviews cannot be acknowledged, given a note or resolved (409). A patient discharged meanwhile is
   closed as in any round (the start also asks patient-service, for a few seconds at most, and goes ahead with a WARN line for those without an answer; with nobody left the answer is a `COMPLETED` round); one with an active emergency is `SUSPENDED` at the start. `/end` cancels a round never started.
-- `POST /api/v1/reviews/{id}/acknowledge-tasks` `{"taskIds": [...]}`, or for one task
+- Doctors only (PRD FR-1.3): `POST /api/v1/reviews/{id}/acknowledge-tasks` `{"taskIds": [...]}`, or for one task
   `POST /api/v1/rounds/{publicId}/patients/{patientId}/tasks/{taskId}/acknowledge`. Every task is named; the server never
   expands "all" (missing, empty or misspelled list → 400). A task that is not pending for this patient → 409. Each
   acknowledgement keeps who and when (`acknowledgements`); repeating one changes nothing.
@@ -88,12 +88,15 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 
 | Endpoint | Who | Notes |
 |---|---|---|
-| `GET /api/v1/rounds?wardId&doctorId&status&from&to&page&size` | ADMIN any; DOCTOR own, and those SCHEDULED in their ward; NURSE = ward's active charge nurse | `doctorId` matches the round's `conductedBy`. Another doctor's `doctorId` → 403. A nurse must give `wardId` (400) and be its active charge nurse (403; ward-service down → 503). `from`/`to` on `createdAt`, `from < to`. Sort `createdAt` desc (older rounds without it last), page/size 20, max 100, `{items, page, size, total}`. |
+| `GET /api/v1/rounds?wardId&doctorId&status&from&to&page&size` | ADMIN any; DOCTOR own, and in their ward those SCHEDULED or running without a doctor; NURSE = ward's active charge nurse | `doctorId` matches the round's `conductedBy`. Another doctor's `doctorId` → 403. A nurse must give `wardId` (400) and be its active charge nurse (403; ward-service down → 503). `from`/`to` on `createdAt`, `from < to`. Sort `createdAt` desc (older rounds without it last), page/size 20, max 100, `{items, page, size, total}`. |
+| `GET /api/v1/rounds/latest-conditions?wardId=&patientIds=` (repeat `patientIds`, at most 50) | DOCTOR, NURSE, ADMIN (another ward: `X-Access-Reason`) | `[{patientId, statusSummary, reviewedAt, doctorId}]`: the last finished review of each patient named, if it was made on this ward. Never reviewed: left out. |
 | `GET /api/v1/rounds/{publicId}/patients` | any authenticated | The round's reviews, one per patient (same items as `GET /api/v1/reviews?roundPublicId=`). |
 
 **Round fields added:** `createdBy`, `conductedBy`, `createdAt`, `startedAt`, `endedAt`, `reviewCounts`
-`{pending, suspended, resolved}` (carried-forward / discharged reviews are not counted). `conductedBy` is the
-creator if a doctor; for a nurse-created round it is the doctor who starts it (if it was scheduled) or, failing that, the first doctor to resolve a review; a carried-forward
+`{pending, suspended, resolved}` (carried-forward / discharged reviews are not counted). `conductedBy` is
+the doctor who started the round, whoever planned it. Before the start, and when a charge nurse starts it, it is the doctor who planned
+it. While it is null, every doctor of the ward sees the running round, and the first to work on a review of it (acknowledge, commit a note
+for it, resolve) takes it; a carried-forward
 round keeps the original round's doctor. `startedAt` = creation, or the start of a scheduled round. `endedAt` is set when the round becomes `COMPLETED` (ended, or every review terminal).
 
 **Ids.** Reviews add `roundPublicId`; `PATIENT_REVIEW_COMPLETED` adds `roundPublicId`. **Deprecated (kept):**
