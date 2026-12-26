@@ -38,6 +38,7 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -382,7 +383,7 @@ public class RoundPatientReviewService {
                 .orElse(false);
     }
 
-    public List<LatestConditionResponse> latestConditions(UUID wardId) {
-        return reviewRepository.findLatestConditions(wardId);
+    public List<LatestConditionResponse> latestConditions(UUID wardId, Collection<UUID> patients) {
+        return patients.isEmpty() ? List.of() : reviewRepository.findLatestConditions(wardId, patients);
     }
 }

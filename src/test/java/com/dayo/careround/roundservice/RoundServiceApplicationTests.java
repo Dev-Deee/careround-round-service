@@ -57,11 +57,12 @@ class RoundServiceApplicationTests {
         open.setState(RoundPatientReviewState.PENDING);
         reviews.saveAndFlush(open);
         try {
-            assertThat(reviews.findLatestConditions(ward)).singleElement().satisfies(c -> {
+            assertThat(reviews.findLatestConditions(ward, List.of(improved, moved))).singleElement().satisfies(c -> {
                 assertThat(c.patientId()).isEqualTo(improved);
                 assertThat(c.statusSummary()).isEqualTo("Improving");
             });
-            assertThat(reviews.findLatestConditions(other)).singleElement().satisfies(c -> assertThat(c.patientId()).isEqualTo(moved));
+            assertThat(reviews.findLatestConditions(other, List.of(improved, moved))).singleElement().satisfies(c -> assertThat(c.patientId()).isEqualTo(moved));
+            assertThat(reviews.findLatestConditions(ward, List.of(moved))).isEmpty();
         } finally {
             reviews.delete(open);
             reviews.deleteAll(rows);

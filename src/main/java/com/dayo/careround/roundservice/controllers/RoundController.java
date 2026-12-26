@@ -33,6 +33,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RoundController {
 
+    private static final int MAX_PATIENTS = 200;
+
     private final RoundService roundService;
     private final RoundLifecycleService roundLifecycleService;
     private final RoundPatientReviewService reviewService;
@@ -96,12 +98,14 @@ public class RoundController {
         return ResponseEntity.ok(roundService.list(wardId, doctorId, openInWard, status, from, to, page, size));
     }
 
-    // The status word of each patient's last review, for a ward's list. Patients never reviewed are left out.
+    // The status word of the last review of each patient named, for a ward's list. Patients never reviewed are left out, and nobody
+    // who has left the ward is sent unasked.
     @GetMapping("/latest-conditions")
     @PreAuthorize("hasRole('DOCTOR') or hasRole('NURSE') or hasRole('ADMIN')")
-    public ResponseEntity<List<LatestConditionResponse>> latestConditions(@RequestParam UUID wardId) {
+    public ResponseEntity<List<LatestConditionResponse>> latestConditions(@RequestParam UUID wardId, @RequestParam List<UUID> patientIds) {
         access.readWard("REVIEW", wardId);
-        return ResponseEntity.ok(reviewService.latestConditions(wardId));
+        if (patientIds.size() > MAX_PATIENTS) throw new BadRequestException("At most " + MAX_PATIENTS + " patientIds per request");
+        return ResponseEntity.ok(reviewService.latestConditions(wardId, patientIds));
     }
 
     // The patients on a round: one review per patient (same data as GET /api/v1/reviews?roundPublicId=).

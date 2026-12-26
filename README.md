@@ -89,7 +89,7 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 | Endpoint | Who | Notes |
 |---|---|---|
 | `GET /api/v1/rounds?wardId&doctorId&status&from&to&page&size` | ADMIN any; DOCTOR own, and in their ward those SCHEDULED or running without a doctor; NURSE = ward's active charge nurse | `doctorId` matches the round's `conductedBy`. Another doctor's `doctorId` → 403. A nurse must give `wardId` (400) and be its active charge nurse (403; ward-service down → 503). `from`/`to` on `createdAt`, `from < to`. Sort `createdAt` desc (older rounds without it last), page/size 20, max 100, `{items, page, size, total}`. |
-| `GET /api/v1/rounds/latest-conditions?wardId=` | DOCTOR, NURSE, ADMIN (another ward: `X-Access-Reason`) | `[{patientId, statusSummary, reviewedAt, doctorId}]`: each patient's last finished review, if it was made on this ward. Never reviewed: left out. |
+| `GET /api/v1/rounds/latest-conditions?wardId=&patientIds=` (repeat `patientIds`, at most 200) | DOCTOR, NURSE, ADMIN (another ward: `X-Access-Reason`) | `[{patientId, statusSummary, reviewedAt, doctorId}]`: the last finished review of each patient named, if it was made on this ward. Never reviewed: left out. |
 | `GET /api/v1/rounds/{publicId}/patients` | any authenticated | The round's reviews, one per patient (same items as `GET /api/v1/reviews?roundPublicId=`). |
 
 **Round fields added:** `createdBy`, `conductedBy`, `createdAt`, `startedAt`, `endedAt`, `reviewCounts`
