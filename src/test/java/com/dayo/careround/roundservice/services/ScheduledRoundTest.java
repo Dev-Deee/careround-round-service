@@ -137,6 +137,46 @@ class ScheduledRoundTest {
     }
 
     @Test
+    void theDoctorWhoStartsItTakesItFromThePlanner() {
+        round.setConductedBy(UUID.randomUUID());
+        start("DOCTOR");
+        assertThat(round.getConductedBy()).isEqualTo(caller);
+        lifecycle.startRound(round.getPublicId(), UUID.randomUUID(), "DOCTOR"); // running already: it stays with the first
+        assertThat(round.getConductedBy()).isEqualTo(caller);
+    }
+
+    @Test
+    void aRoundTheChargeNurseStartsStaysWithItsPlanner() {
+        UUID planner = UUID.randomUUID();
+        round.setConductedBy(planner);
+        when(charge.isActiveChargeNurse(round.getWardId(), caller)).thenReturn(true);
+        start("NURSE");
+        assertThat(round.getConductedBy()).isEqualTo(planner);
+    }
+
+    @Test
+    void theFirstDoctorToWorkOnAReviewTakesARoundWithoutADoctor() {
+        begun();
+        UUID a = UUID.randomUUID(), second = UUID.randomUUID();
+        when(careTasks.getPendingTaskIds(review.getPatientId())).thenReturn(Set.of(a));
+        reviewService.acknowledgeTasks(review.getId(), Set.of(a), caller);
+        assertThat(round.getConductedBy()).isEqualTo(caller);
+        InOrder order = inOrder(reviews, rounds);
+        order.verify(reviews).findForUpdateById(review.getId());
+        order.verify(reviews).flush();
+        order.verify(rounds).findForUpdateById(round.getId());
+        var note = new com.dayo.careround.roundservice.data.models.Note();
+        note.setPatientId(review.getPatientId());
+        note.setContext(com.dayo.careround.roundservice.data.models.enums.NoteContext.ROUND);
+        note.setAuthorId(second);
+        reviewService.attachNote(review.getId(), note);
+        assertThat(round.getConductedBy()).isEqualTo(caller);
+        round.setConductedBy(null);
+        reviewService.attachNote(review.getId(), note);
+        assertThat(round.getConductedBy()).isEqualTo(second);
+    }
+
+    @Test
     void aCompletedRoundCannotStart() {
         round.setStatus(RoundStatus.COMPLETED);
         assertThatThrownBy(() -> start("DOCTOR")).isInstanceOf(RoundNotStartableException.class);

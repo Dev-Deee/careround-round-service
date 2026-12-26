@@ -60,7 +60,7 @@ public class RoundController {
     }
 
     // Paged round list, newest first (createdAt desc). doctorId = the round's conductedBy.
-    // ADMIN: any filters. DOCTOR: own rounds and the SCHEDULED ones of their ward
+    // ADMIN: any filters. DOCTOR: own rounds, the SCHEDULED ones of their ward and those running there without a doctor
     // (with doctorId = themselves: own rounds only; another doctor's id -> 403).
     // NURSE: wardId required and must be the ward's active charge nurse (ward-service; 503 if unreachable).
     @GetMapping
@@ -73,15 +73,15 @@ public class RoundController {
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
-        UUID scheduledInWard = null;
+        UUID openInWard = null;
         switch (principal.role()) {
             case "ADMIN" -> { }
             case "DOCTOR" -> {
                 if (doctorId != null && !doctorId.equals(principal.userId())) {
                     throw new AccessDeniedException("Doctors can list only their own rounds");
                 }
-                // Unless they ask for their own only: also what is planned in their ward, whoever planned it.
-                if (doctorId == null) scheduledInWard = principal.assignedWardId();
+                // Unless they ask for their own only: also what is planned in their ward, whoever planned it, and what runs there without a doctor.
+                if (doctorId == null) openInWard = principal.assignedWardId();
                 doctorId = principal.userId();
             }
             case "NURSE" -> {
@@ -92,7 +92,7 @@ public class RoundController {
             }
             default -> throw new AccessDeniedException("Not allowed to list rounds");
         }
-        return ResponseEntity.ok(roundService.list(wardId, doctorId, scheduledInWard, status, from, to, page, size));
+        return ResponseEntity.ok(roundService.list(wardId, doctorId, openInWard, status, from, to, page, size));
     }
 
     // The patients on a round: one review per patient (same data as GET /api/v1/reviews?roundPublicId=).

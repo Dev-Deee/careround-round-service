@@ -146,9 +146,9 @@ public class RoundService {
     }
 
     // Filtered, paged round list, newest first. Authorisation (who may ask for which doctor/ward) is the caller's job.
-    // scheduledInWard: with a doctorId, also the SCHEDULED rounds of that ward, whoever made them.
+    // openInWard: with a doctorId, also the SCHEDULED rounds of that ward, whoever made them, and those running there without a doctor.
     @Transactional
-    public PageResponse<RoundResponse> list(UUID wardId, UUID doctorId, UUID scheduledInWard, RoundStatus status, Instant from, Instant to,
+    public PageResponse<RoundResponse> list(UUID wardId, UUID doctorId, UUID openInWard, RoundStatus status, Instant from, Instant to,
                                             Integer page, Integer size) {
         if (from != null && to != null && !from.isBefore(to)) throw new BadRequestException("from must be before to");
         Specification<Round> spec = (root, query, cb) -> {
@@ -156,8 +156,10 @@ public class RoundService {
             if (wardId != null) p.add(cb.equal(root.get("wardId"), wardId));
             if (doctorId != null) {
                 Predicate own = cb.equal(root.get("conductedBy"), doctorId);
-                p.add(scheduledInWard == null ? own : cb.or(own,
-                        cb.and(cb.equal(root.get("wardId"), scheduledInWard), cb.equal(root.get("status"), RoundStatus.SCHEDULED))));
+                // In their ward also what is planned, and what is running without a doctor: any of them may take it.
+                p.add(openInWard == null ? own : cb.or(own, cb.and(cb.equal(root.get("wardId"), openInWard),
+                        cb.or(cb.equal(root.get("status"), RoundStatus.SCHEDULED),
+                                cb.and(cb.equal(root.get("status"), RoundStatus.IN_PROGRESS), cb.isNull(root.get("conductedBy")))))));
             }
             if (status != null) p.add(cb.equal(root.get("status"), status));
             if (from != null) p.add(cb.greaterThanOrEqualTo(root.get("createdAt"), from));

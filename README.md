@@ -88,12 +88,14 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
 
 | Endpoint | Who | Notes |
 |---|---|---|
-| `GET /api/v1/rounds?wardId&doctorId&status&from&to&page&size` | ADMIN any; DOCTOR own, and those SCHEDULED in their ward; NURSE = ward's active charge nurse | `doctorId` matches the round's `conductedBy`. Another doctor's `doctorId` → 403. A nurse must give `wardId` (400) and be its active charge nurse (403; ward-service down → 503). `from`/`to` on `createdAt`, `from < to`. Sort `createdAt` desc (older rounds without it last), page/size 20, max 100, `{items, page, size, total}`. |
+| `GET /api/v1/rounds?wardId&doctorId&status&from&to&page&size` | ADMIN any; DOCTOR own, and in their ward those SCHEDULED or running without a doctor; NURSE = ward's active charge nurse | `doctorId` matches the round's `conductedBy`. Another doctor's `doctorId` → 403. A nurse must give `wardId` (400) and be its active charge nurse (403; ward-service down → 503). `from`/`to` on `createdAt`, `from < to`. Sort `createdAt` desc (older rounds without it last), page/size 20, max 100, `{items, page, size, total}`. |
 | `GET /api/v1/rounds/{publicId}/patients` | any authenticated | The round's reviews, one per patient (same items as `GET /api/v1/reviews?roundPublicId=`). |
 
 **Round fields added:** `createdBy`, `conductedBy`, `createdAt`, `startedAt`, `endedAt`, `reviewCounts`
-`{pending, suspended, resolved}` (carried-forward / discharged reviews are not counted). `conductedBy` is the
-creator if a doctor; for a nurse-created round it is the doctor who starts it (if it was scheduled) or, failing that, the first doctor to resolve a review; a carried-forward
+`{pending, suspended, resolved}` (carried-forward / discharged reviews are not counted). `conductedBy` is
+the doctor who started the round, whoever planned it. Before the start, and when a charge nurse starts it, it is the doctor who planned
+it. While it is null, every doctor of the ward sees the running round, and the first to work on a review of it (acknowledge, commit a note
+for it, resolve) takes it; a carried-forward
 round keeps the original round's doctor. `startedAt` = creation, or the start of a scheduled round. `endedAt` is set when the round becomes `COMPLETED` (ended, or every review terminal).
 
 **Ids.** Reviews add `roundPublicId`; `PATIENT_REVIEW_COMPLETED` adds `roundPublicId`. **Deprecated (kept):**
