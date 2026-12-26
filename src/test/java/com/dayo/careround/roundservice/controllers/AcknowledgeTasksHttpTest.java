@@ -73,8 +73,8 @@ class AcknowledgeTasksHttpTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"ADMIN,403", "DOCTOR,204", "NURSE,204"})
-    void onlyDoctorsAndNursesAcknowledge(String role, int acknowledged) throws Exception {
+    @CsvSource({"ADMIN,403", "DOCTOR,204", "NURSE,403"})
+    void onlyDoctorsAcknowledge(String role, int acknowledged) throws Exception {
         SecurityContextHolder.getContext().setAuthentication(
                 new TestingAuthenticationToken(new CareRoundPrincipal(caller, role, null, null), null, "ROLE_" + role));
         MockMvc real = MockMvcBuilders.standaloneSetup(secured(new RoundPatientReviewController(reviews, mock(com.dayo.careround.roundservice.services.RoundAccess.class), mock(com.dayo.careround.roundservice.audit.PatientAccess.class), mock(com.dayo.careround.roundservice.audit.PatientWards.class))),

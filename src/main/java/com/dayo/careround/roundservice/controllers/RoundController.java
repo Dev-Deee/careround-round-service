@@ -109,7 +109,7 @@ public class RoundController {
 
     // PRD section 10: one task, named in the path. The same as acknowledging it on the patient's review.
     @PostMapping("/{publicId}/patients/{patientId}/tasks/{taskId}/acknowledge")
-    @PreAuthorize("hasRole('DOCTOR') or hasRole('NURSE')")
+    @PreAuthorize("hasRole('DOCTOR')")
     public ResponseEntity<Void> acknowledgeTask(@PathVariable UUID publicId, @PathVariable UUID patientId, @PathVariable UUID taskId,
                                                 @AuthenticationPrincipal CareRoundPrincipal principal) {
         open(patientId);

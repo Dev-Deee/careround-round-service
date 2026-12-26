@@ -44,7 +44,7 @@ Ward rounds, patient reviews, clinical notes and emergency episodes. HTTP 8085, 
   Nothing starts by itself at the planned time.
 - Before the start its reviews cannot be acknowledged, given a note or resolved (409). A patient discharged meanwhile is
   closed as in any round (the start also asks patient-service, for a few seconds at most, and goes ahead with a WARN line for those without an answer; with nobody left the answer is a `COMPLETED` round); one with an active emergency is `SUSPENDED` at the start. `/end` cancels a round never started.
-- `POST /api/v1/reviews/{id}/acknowledge-tasks` `{"taskIds": [...]}`, or for one task
+- Doctors only (PRD FR-1.3): `POST /api/v1/reviews/{id}/acknowledge-tasks` `{"taskIds": [...]}`, or for one task
   `POST /api/v1/rounds/{publicId}/patients/{patientId}/tasks/{taskId}/acknowledge`. Every task is named; the server never
   expands "all" (missing, empty or misspelled list → 400). A task that is not pending for this patient → 409. Each
   acknowledgement keeps who and when (`acknowledgements`); repeating one changes nothing.

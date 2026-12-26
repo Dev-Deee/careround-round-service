@@ -40,7 +40,7 @@ public class RoundPatientReviewController {
     }
 
     @PostMapping("/{reviewId}/acknowledge-tasks")
-    @PreAuthorize("hasRole('DOCTOR') or hasRole('NURSE')")
+    @PreAuthorize("hasRole('DOCTOR')")
     public ResponseEntity<Void> acknowledgeTasks(@PathVariable UUID reviewId,
                                                  @Valid @RequestBody AcknowledgeTasksRequest request,
                                                  @AuthenticationPrincipal CareRoundPrincipal principal) {
