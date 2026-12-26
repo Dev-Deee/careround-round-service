@@ -62,6 +62,15 @@ class GlobalExceptionHandlerNotFoundTest {
         assertThat(r.getBody().toString()).doesNotContain("internal detail");
     }
 
+    @Test
+    void aServiceThatDoesNotAnswerIs503() {
+        for (var status : new io.grpc.Status[]{io.grpc.Status.UNAVAILABLE, io.grpc.Status.DEADLINE_EXCEEDED}) {
+            ResponseEntity<Map<String, Object>> r = handler.handleGrpc(new io.grpc.StatusRuntimeException(status.withDescription("internal detail")));
+            assertThat(r.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(r.getBody().toString()).doesNotContain("internal detail");
+        }
+    }
+
     @SuppressWarnings("unused")
     private void sample(UUID id) { }
 }
