@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.controllers;
 
+import com.dayo.careround.roundservice.dto.response.LatestConditionResponse;
 import com.dayo.careround.roundservice.services.RoundAccess;
 import com.dayo.careround.roundservice.audit.PatientAccess;
 import com.dayo.careround.roundservice.audit.PatientWards;
@@ -93,6 +94,14 @@ public class RoundController {
             default -> throw new AccessDeniedException("Not allowed to list rounds");
         }
         return ResponseEntity.ok(roundService.list(wardId, doctorId, openInWard, status, from, to, page, size));
+    }
+
+    // The status word of each patient's last review, for a ward's list. Patients never reviewed are left out.
+    @GetMapping("/latest-conditions")
+    @PreAuthorize("hasRole('DOCTOR') or hasRole('NURSE') or hasRole('ADMIN')")
+    public ResponseEntity<List<LatestConditionResponse>> latestConditions(@RequestParam UUID wardId) {
+        access.readWard("REVIEW", wardId);
+        return ResponseEntity.ok(reviewService.latestConditions(wardId));
     }
 
     // The patients on a round: one review per patient (same data as GET /api/v1/reviews?roundPublicId=).

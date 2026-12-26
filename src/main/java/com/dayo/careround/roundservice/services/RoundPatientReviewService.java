@@ -1,5 +1,6 @@
 package com.dayo.careround.roundservice.services;
 
+import com.dayo.careround.roundservice.dto.response.LatestConditionResponse;
 import com.dayo.careround.roundservice.audit.PatientAccess;
 import com.dayo.careround.roundservice.data.models.TaskAcknowledgement;
 import com.dayo.careround.roundservice.dto.response.TaskAcknowledgementResponse;
@@ -379,5 +380,9 @@ public class RoundPatientReviewService {
         return roundRepository.findById(review.getRoundId())
                 .map(round -> round.getStatus() == RoundStatus.IN_PROGRESS)
                 .orElse(false);
+    }
+
+    public List<LatestConditionResponse> latestConditions(UUID wardId) {
+        return reviewRepository.findLatestConditions(wardId);
     }
 }
